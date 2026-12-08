@@ -728,6 +728,8 @@ class PdfReceiptBuilder {
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
         line('Subtotal', moneyPlain(data.totals.subtotal)),
+        if (data.totals.cardSurcharge > 0)
+          line('Recargo Tarjeta', moneyPlain(data.totals.cardSurcharge)),
         if (data.totals.discount > 0)
           line('Descuento', '-${moneyPlain(data.totals.discount)}'),
         if (data.totals.serviceCharge > 0)
@@ -1201,7 +1203,8 @@ class PdfReceiptBuilder {
     // El ITBIS solo se desglosa si el documento lleva impuesto (data.showTax).
     final showBreakdown = (data.showTax && data.totals.tax > 0.0049) ||
         data.totals.discount > 0.0049 ||
-        data.totals.serviceCharge > 0.0049;
+        data.totals.serviceCharge > 0.0049 ||
+        data.totals.cardSurcharge > 0.0049;
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -1246,6 +1249,11 @@ class PdfReceiptBuilder {
           children: [
             if (showBreakdown) ...[
               _miniTotal('Subtotal', moneyPlain(data.totals.subtotal)),
+              if (data.totals.cardSurcharge > 0.0049)
+                _miniTotal(
+                  'Recargo Tarjeta',
+                  moneyPlain(data.totals.cardSurcharge),
+                ),
               if (data.totals.discount > 0.0049)
                 _miniTotal('Descuento', '-${moneyPlain(data.totals.discount)}'),
               if (data.totals.serviceCharge > 0.0049)

@@ -56,6 +56,8 @@ class PrintingTemplateService {
     rows.addAll([
       const ThermalTicketRow(isDivider: true),
       ThermalTicketRow(left: 'SUBTOTAL', right: moneyPlain(document.totals.subtotal)),
+      if (document.totals.cardSurcharge > 0)
+        ThermalTicketRow(left: 'RECARGO TARJETA', right: moneyPlain(document.totals.cardSurcharge)),
       if (document.totals.discount > 0)
         ThermalTicketRow(left: 'DESCUENTO', right: moneyPlain(-document.totals.discount)),
       if (document.totals.serviceCharge > 0)
@@ -146,6 +148,8 @@ class PrintingTemplateService {
           .toList(growable: false),
       totalRows: [
         A4KeyValueRow(label: 'Subtotal', value: moneyPlain(document.totals.subtotal)),
+        if (document.totals.cardSurcharge > 0)
+          A4KeyValueRow(label: 'Recargo Tarjeta', value: moneyPlain(document.totals.cardSurcharge)),
         if (document.totals.discount > 0)
           A4KeyValueRow(label: 'Descuento', value: moneyPlain(-document.totals.discount)),
         if (document.totals.serviceCharge > 0)

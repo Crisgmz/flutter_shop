@@ -568,8 +568,9 @@ class SalesRepository {
 
   /// Línea "Recargo por uso de tarjeta (5%)" por [amount]. Su producto
   /// (SKU [kCardSurchargeSku]) lo busca o lo crea la base en la sucursal
-  /// actual (`ensure_card_surcharge_product`, migración 114): viene con ITBIS
-  /// incluido, así que la línea suma exactamente [amount] al total.
+  /// actual (`ensure_card_surcharge_product`, migración 114): exento de
+  /// ITBIS desde la 115, y si el dueño le pone ITBIS va incluido, así que la
+  /// línea suma exactamente [amount] al total.
   Future<SaleCartItem> cardSurchargeLine({
     required double amount,
     required double rate,
@@ -1083,10 +1084,11 @@ class SalesRepository {
         .toList(growable: false);
     final productNotes = <String, String>{};
     final productIsService = <String, bool>{};
+    final cardSurchargeIds = <String>{};
     if (productIds.isNotEmpty) {
       final noteRows = await _client
           .from('products')
-          .select('id, notes, is_service')
+          .select('id, notes, is_service, sku')
           .inFilter('id', productIds);
       for (final raw in noteRows) {
         final row = Map<String, dynamic>.from(raw as Map);
@@ -1095,6 +1097,7 @@ class SalesRepository {
         final note = _nullIfEmpty(row['notes']?.toString());
         if (note != null) productNotes[id] = note;
         productIsService[id] = row['is_service'] == true;
+        if (row['sku'] == kCardSurchargeSku) cardSurchargeIds.add(id);
       }
     }
 
@@ -1201,6 +1204,9 @@ class SalesRepository {
               unitLabel: item['unit_name']?.toString(),
               notes: productNotes[item['product_id']?.toString()],
               isService: productIsService[item['product_id']?.toString()],
+              isCardSurcharge: cardSurchargeIds.contains(
+                item['product_id']?.toString(),
+              ),
               isItbisNorma0707:
                   normalizeItbisMode(item['itbis_mode']?.toString()) ==
                       ItbisMode.norma0707,
@@ -1452,6 +1458,7 @@ class SalesRepository {
               unitLabel: item.product.unitName,
               isService: item.product.isService,
               isItbisNorma0707: item.product.isItbisNorma0707,
+              isCardSurcharge: item.product.sku == kCardSurchargeSku,
             ),
           )
           .toList(growable: false),

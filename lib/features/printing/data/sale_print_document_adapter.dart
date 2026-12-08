@@ -159,11 +159,16 @@ class SalePrintItemSource {
     this.isService,
     this.imeis = const <String>[],
     this.isItbisNorma0707 = false,
+    this.isCardSurcharge = false,
   });
 
   final String description;
   final double quantity;
   final double unitPrice;
+
+  /// Línea del recargo por pago con tarjeta (producto RECARGO-TARJETA): se
+  /// imprime como "Recargo Tarjeta" debajo del subtotal, no como artículo.
+  final bool isCardSurcharge;
 
   /// `sale_items.itbis_mode` = norma_07_2007.
   final bool isItbisNorma0707;
@@ -221,7 +226,14 @@ class SalePrintDocumentAdapter {
     // imprimirlo junto a la fila "Descuento" descontaría dos veces en el
     // papel. Se imprime el subtotal BRUTO para que el recibo cuadre:
     // bruto − descuento + ITBIS = total.
-    final grossSubtotal = _round2(source.subtotal + discount);
+    // El recargo por tarjeta sale de los artículos y va en su propia fila
+    // debajo del subtotal, por su base: su ITBIS ya está en `taxAmount`.
+    final cardSurcharge = _round2(
+      source.items
+          .where((item) => item.isCardSurcharge)
+          .fold<double>(0, (sum, item) => sum + item.lineSubtotal),
+    );
+    final grossSubtotal = _round2(source.subtotal + discount - cardSurcharge);
 
     return PrintDocumentData(
       documentType: _documentTypeForSale(source),
@@ -281,6 +293,7 @@ class SalePrintDocumentAdapter {
                   'Gracias por su compra'
               : 'Gracias por su compra',
       items: source.items
+          .where((item) => !item.isCardSurcharge)
           .map(
             (item) => PrintDocumentItem(
               description: item.description,
@@ -312,6 +325,7 @@ class SalePrintDocumentAdapter {
         subtotal: grossSubtotal,
         discount: discount,
         serviceCharge: source.serviceChargeAmount,
+        cardSurcharge: cardSurcharge,
         tax: source.taxAmount,
         total: source.totalAmount,
         paid: source.paidAmount,

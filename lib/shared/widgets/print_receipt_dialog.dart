@@ -531,6 +531,8 @@ class _ThermalPreview extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         line('Subtotal', moneyPlain(d.totals.subtotal)),
+        if (d.totals.cardSurcharge > 0)
+          line('Recargo Tarjeta', moneyPlain(d.totals.cardSurcharge)),
         if (d.totals.discount > 0)
           line('Descuento', '-${moneyPlain(d.totals.discount)}'),
         if (d.totals.serviceCharge > 0)
@@ -1123,7 +1125,8 @@ class _A4Preview extends StatelessWidget {
         : 'Nota:';
     final showBreakdown = (d.showTax && d.totals.tax > 0.0049) ||
         d.totals.discount > 0.0049 ||
-        d.totals.serviceCharge > 0.0049;
+        d.totals.serviceCharge > 0.0049 ||
+        d.totals.cardSurcharge > 0.0049;
 
     Widget miniTotal(String label, String value) {
       return Padding(
@@ -1183,6 +1186,11 @@ class _A4Preview extends StatelessWidget {
           children: [
             if (showBreakdown) ...[
               miniTotal('Subtotal', moneyPlain(d.totals.subtotal)),
+              if (d.totals.cardSurcharge > 0.0049)
+                miniTotal(
+                  'Recargo Tarjeta',
+                  moneyPlain(d.totals.cardSurcharge),
+                ),
               if (d.totals.discount > 0.0049)
                 miniTotal('Descuento', '-${moneyPlain(d.totals.discount)}'),
               if (d.totals.serviceCharge > 0.0049)

@@ -622,7 +622,9 @@ class ClassicInvoiceLayout {
         .where((i) => i.isItbisNorma0707 == norma)
         .fold<double>(0, (s, i) => s + i.lineTax);
     final normaTax = taxOf(true);
-    final regularTax = taxOf(false);
+    // Del total y no de los artículos: la línea del recargo por tarjeta no se
+    // lista, pero su ITBIS sí está en el total.
+    final regularTax = totals.tax - normaTax;
 
     // La primera línea no lleva raya arriba: la da el borde del cuadro.
     var first = true;
@@ -662,6 +664,8 @@ class ClassicInvoiceLayout {
 
     final lines = <pw.Widget>[
       line('Sub-total', moneyPlain(totals.subtotal)),
+      if (totals.cardSurcharge > 0.0049)
+        line('Recargo Tarjeta', moneyPlain(totals.cardSurcharge)),
       if (totals.discount > 0.0049)
         line('Descuento', '-${moneyPlain(totals.discount)}'),
       if (data.showTax && regularTax > 0.0049)

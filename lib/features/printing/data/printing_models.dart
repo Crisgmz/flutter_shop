@@ -260,15 +260,22 @@ class PrintTotals {
     required this.total,
     this.discount = 0,
     this.serviceCharge = 0,
+    this.cardSurcharge = 0,
     this.paid = 0,
     this.balance = 0,
   });
 
+  /// Base de los artículos, SIN el recargo por tarjeta.
   final double subtotal;
   final double tax;
   final double total;
   final double discount;
   final double serviceCharge;
+
+  /// "Recargo Tarjeta" (migración 114): base de la línea del recargo, que no
+  /// se lista con los artículos sino debajo del subtotal. Su ITBIS, si lo
+  /// lleva, va en [tax]: subtotal + recargo − descuento + ITBIS = total.
+  final double cardSurcharge;
   final double paid;
   final double balance;
 }
