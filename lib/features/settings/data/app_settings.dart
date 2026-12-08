@@ -242,6 +242,10 @@ class AppSettings {
   bool get paymentShowChannelsInSale =>
       _bool('payment_show_channels_in_sale', false);
 
+  /// % que se le suma a lo que se paga con tarjeta en el POS (migración 114).
+  /// 0 = sin recargo. Sin la migración la columna no viene y queda en 0.
+  double get cardSurchargeRate => _double('card_surcharge_rate');
+
   // ─── Sección 5.10: Formato y políticas ───────────────────────────────────
   String get invoiceDefaultFormat =>
       _str('invoice_default_format', 'pos_invoice');

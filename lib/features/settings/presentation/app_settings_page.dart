@@ -1893,6 +1893,16 @@ class _SalesReceiptSection extends StatelessWidget {
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
+        // Se cobra como una línea "Recargo por uso de tarjeta" en la factura.
+        _NumRow(
+          label: 'Recargo por pago con tarjeta (%) — 0 = sin recargo',
+          column: 'card_surcharge_rate',
+          value: settings.cardSurchargeRate,
+          min: 0,
+          max: 100,
+          isReadOnly: isReadOnly,
+          onSave: onSave,
+        ),
         const SizedBox(height: AppTokens.s8),
         Text(
           'Métodos de pago habilitados: ${settings.paymentMethodsEnabled.join(", ")}. '

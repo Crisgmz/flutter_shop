@@ -259,6 +259,8 @@ final salesFilteredProductsProvider =
     // ocultamos los inactivos. El bloqueo de venta sin stock, si aplica, lo
     // maneja el setting "No permitir venta sin stock" al agregar al carrito.
     if (!p.isActive) return false;
+    // El recargo por tarjeta lo agrega el cobro, no se vende a mano.
+    if (p.sku == kCardSurchargeSku) return false;
     if (categoryId != null && p.categoryId != categoryId) return false;
     if (rawQuery.isEmpty) return true;
     if (p.name.toLowerCase().contains(rawQuery)) return true;

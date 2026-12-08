@@ -8,6 +8,10 @@ import '../../fiscal_documents/data/fiscal_documents_repository.dart';
 import '../../printing/data/printing.dart';
 import '../domain/sale_checkout_service.dart';
 
+/// SKU del producto que lleva el recargo por pago con tarjeta (migración 114).
+/// El POS lo agrega solo al cobrar; no se ofrece en el catálogo.
+const kCardSurchargeSku = 'RECARGO-TARJETA';
+
 class SalesProduct {
   SalesProduct({
     required this.id,
@@ -560,6 +564,25 @@ class SalesRepository {
           (item) => SalesProduct.fromMap(item, categoryNames),
         )
         .toList(growable: false);
+  }
+
+  /// Línea "Recargo por uso de tarjeta (5%)" por [amount]. Su producto
+  /// (SKU [kCardSurchargeSku]) lo busca o lo crea la base en la sucursal
+  /// actual (`ensure_card_surcharge_product`, migración 114): viene con ITBIS
+  /// incluido, así que la línea suma exactamente [amount] al total.
+  Future<SaleCartItem> cardSurchargeLine({
+    required double amount,
+    required double rate,
+  }) async {
+    final row = Map<String, dynamic>.from(
+      await _client.rpc('ensure_card_surcharge_product') as Map,
+    );
+    final name = '${row['name']} (${CardSurcharge.rateLabel(rate)}%)';
+    return SaleCartItem(
+      product: SalesProduct.fromMap({...row, 'name': name}, const {}),
+      quantity: 1,
+      unitPrice: amount,
+    );
   }
 
   Future<List<SalesClient>> fetchClients() async {

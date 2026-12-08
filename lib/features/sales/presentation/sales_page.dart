@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +29,7 @@ import '../../settings/presentation/settings_providers.dart'
 import '../data/sales_repository.dart';
 import '../domain/sale_checkout_service.dart'
     show
+        CardSurcharge,
         CreditSplit,
         fromCents,
         kProformaReceiptType,
@@ -1702,40 +1705,65 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     // El cobro de contado se resuelve entero dentro del cuadro: cobra y ahí
     // mismo muestra la factura para imprimir. Solo el crédito sale de vuelta,
     // porque antes de registrarlo hay que preguntar el plazo.
-    // Una sola vez: el builder del diálogo se puede re-ejecutar.
-    final draft = _draftPrintJob();
+    final settings = ref.read(appSettingsProvider).valueOrNull;
+    final printAfterSale = settings?.receiptPrintAfterSale ?? true;
     final result = await showDialog<_PaymentResult>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _PaymentDialog(
         total: _cartTotal,
         creditApplied: _creditApplied,
-        draft: draft,
-        onCheckout: (payments) =>
-            _checkout(asCredit: false, payments: payments),
+        cardSurchargeRate: settings?.cardSurchargeRate ?? 0,
+        draftFor: printAfterSale ? _draftPrintJob : null,
+        onCheckout: (payments, cardSurcharge) => _checkout(
+          asCredit: false,
+          payments: payments,
+          cardSurcharge: cardSurcharge,
+        ),
       ),
     );
     if (result == null || !mounted) return;
     if (result.asCredit) await _confirmCreditCheckout();
   }
 
-  /// Factura en borrador del carrito actual para verla mientras se cobra.
-  /// Null si el negocio no imprime al vender. Un error aquí no frena la
-  /// venta: el cuadro muestra el aviso y se cobra igual.
-  Future<PreparedPrintJobData?>? _draftPrintJob() {
+  /// Factura en borrador del carrito actual (más el recargo por tarjeta, si
+  /// lo hay) para verla mientras se cobra. Un error aquí no frena la venta:
+  /// el cuadro muestra el aviso y se cobra igual.
+  Future<PreparedPrintJobData?> _draftPrintJob(double cardSurcharge) async {
     final settings = ref.read(appSettingsProvider).valueOrNull;
-    if (!(settings?.receiptPrintAfterSale ?? true)) return null;
-    return ref
-        .read(salesRepositoryProvider)
-        .prepareDraftSalePrintJob(
-          items: List.of(_cart),
-          receiptType: _receiptType,
-          clientId: _clientId,
-          notes: _notesController.text.trim(),
-          cashSessionId: ref.read(activeCashSessionIdProvider),
-          invoiceDetails: _invoiceDetails,
-        )
-        .catchError((Object _) => null);
+    final repo = ref.read(salesRepositoryProvider);
+    try {
+      return await repo.prepareDraftSalePrintJob(
+        items: await _saleItems(
+          cardSurcharge,
+          settings?.cardSurchargeRate ?? 0,
+        ),
+        receiptType: _receiptType,
+        clientId: _clientId,
+        notes: _notesController.text.trim(),
+        cashSessionId: ref.read(activeCashSessionIdProvider),
+        invoiceDetails: _invoiceDetails,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Las líneas de la venta: el carrito y, si se cobra recargo por tarjeta,
+  /// su línea al final (ver [SalesRepository.cardSurchargeLine]).
+  Future<List<SaleCartItem>> _saleItems(
+    double cardSurcharge,
+    double rate,
+  ) async {
+    final items = List<SaleCartItem>.of(_cart);
+    if (cardSurcharge > 0) {
+      items.add(
+        await ref
+            .read(salesRepositoryProvider)
+            .cardSurchargeLine(amount: cardSurcharge, rate: rate),
+      );
+    }
+    return items;
   }
 
   /// Abre un diálogo que pide los días de plazo (default desde settings) y
@@ -1837,6 +1865,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     required bool asCredit,
     int? creditDueDays,
     List<SalePaymentLine> payments = const [],
+    double cardSurcharge = 0,
   }) async {
     if (_cart.isEmpty) return null;
     if (asCredit && _clientId == null) {
@@ -1890,12 +1919,21 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       // Sobrepago = lo que el cliente pagó de más. Ese exceso se devuelve en
       // efectivo (sale de la caja), sin importar el método facturado, así que
       // lo mandamos para que el backend lo registre como cambio.
+      // El recargo por tarjeta entra como una línea más: sube el total y la
+      // tarjeta ya lo trae sumado en su pago.
+      final items = await _saleItems(
+        asCredit ? 0 : cardSurcharge,
+        settings?.cardSurchargeRate ?? 0,
+      );
+      final saleTotal = fromCents(
+        items.fold<double>(0, (sum, item) => sum + item.lineTotalCents),
+      );
       final paySum = pays.fold<double>(0, (s, p) => s + p.amount);
-      final change = paySum - _cartTotal;
+      final change = paySum - saleTotal;
       final saleClientId = _clientId;
       final result = await repo.checkoutSale(
         SaleCheckoutInput(
-          items: List.from(_cart),
+          items: items,
           receiptType: _receiptType,
           asCredit: asCredit,
           paymentMethod: asCredit ? null : repMethod,
@@ -2595,7 +2633,8 @@ class _PaymentDialog extends StatefulWidget {
     required this.total,
     required this.onCheckout,
     this.creditApplied = 0,
-    this.draft,
+    this.cardSurchargeRate = 0,
+    this.draftFor,
   });
 
   final double total;
@@ -2604,15 +2643,24 @@ class _PaymentDialog extends StatefulWidget {
   /// una línea de pago `credit_note`; los demás métodos cubren el resto.
   final double creditApplied;
 
-  /// Vista previa de la factura armada con el carrito (sin número ni NCF),
-  /// que se muestra al lado de los pagos. Null si el negocio no imprime al
-  /// vender: entonces el cuadro es solo el cobro.
-  final Future<PreparedPrintJobData?>? draft;
+  /// % de recargo sobre lo que se paga con tarjeta (ver [CardSurcharge]).
+  /// 0 = sin recargo.
+  final double cardSurchargeRate;
 
-  /// Ejecuta el cobro contra la base. Devuelve el trabajo de impresión ya con
-  /// NCF y número de factura, o null si la venta falló (el error se le muestra
-  /// al usuario por su cuenta) o si el negocio no imprime comprobante.
-  final Future<PreparedPrintJobData?> Function(List<SalePaymentLine> payments)
+  /// Arma la vista previa de la factura con el carrito (sin número ni NCF)
+  /// más la línea del recargo por tarjeta, si lo hay. Se muestra al lado de
+  /// los pagos. Null si el negocio no imprime al vender: entonces el cuadro
+  /// es solo el cobro.
+  final Future<PreparedPrintJobData?> Function(double cardSurcharge)? draftFor;
+
+  /// Ejecuta el cobro contra la base, con el recargo por tarjeta como una
+  /// línea más. Devuelve el trabajo de impresión ya con NCF y número de
+  /// factura, o null si la venta falló (el error se le muestra al usuario por
+  /// su cuenta) o si el negocio no imprime comprobante.
+  final Future<PreparedPrintJobData?> Function(
+    List<SalePaymentLine> payments,
+    double cardSurcharge,
+  )
   onCheckout;
 
   @override
@@ -2630,6 +2678,13 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   /// Ticket o A4: se elige en la vista previa y con ese se imprime al cobrar.
   PrintPaperSize _paperSize = PrintPaperSize.thermal80mm;
 
+  /// Factura en borrador que se ve al lado, y el recargo con que se armó.
+  /// Cuando el recargo cambia se vuelve a armar, con una pausa para no
+  /// consultar la base en cada tecla.
+  Future<PreparedPrintJobData?>? _draft;
+  double _draftSurcharge = 0;
+  Timer? _redraftTimer;
+
   static const List<MapEntry<String, String>> _methods = [
     MapEntry('cash', 'Efectivo'),
     MapEntry('transfer', 'Transferencia'),
@@ -2645,14 +2700,52 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       ..add(_PayLine(method: 'cash'))
       ..add(_PayLine(method: 'cash'));
     _sync();
+    _draft = widget.draftFor?.call(0);
   }
 
   @override
   void dispose() {
+    _redraftTimer?.cancel();
     for (final line in _lines) {
       line.amount.dispose();
     }
     super.dispose();
+  }
+
+  /// Recargo por lo que se paga con tarjeta. Una venta que va a crédito no
+  /// se cobra aquí, así que no lleva recargo.
+  CardSurcharge get _surcharge {
+    if (_coveredByCredit || _anyCredit) return CardSurcharge.none;
+    var card = 0.0;
+    var other = 0.0;
+    for (final l in _lines) {
+      if (l.method == 'card') {
+        card += l.value;
+      } else {
+        other += l.value;
+      }
+    }
+    return CardSurcharge.of(
+      due: _due,
+      cardPaid: card,
+      otherPaid: other,
+      rate: widget.cardSurchargeRate,
+    );
+  }
+
+  /// Vuelve a armar la factura en borrador si el recargo cambió.
+  void _scheduleRedraft() {
+    final draftFor = widget.draftFor;
+    if (draftFor == null) return;
+    _redraftTimer?.cancel();
+    _redraftTimer = Timer(const Duration(milliseconds: 600), () {
+      final amount = _surcharge.amount;
+      if (!mounted || amount == _draftSurcharge) return;
+      setState(() {
+        _draftSurcharge = amount;
+        _draft = draftFor(amount);
+      });
+    });
   }
 
   /// Lo que cubren los métodos de pago: el total menos el saldo a favor.
@@ -2682,6 +2775,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
     }
     final remainder = total - sumEditable;
     _lines.last.amount.text = _fmt(remainder < 0 ? 0 : remainder);
+    _scheduleRedraft();
   }
 
   double get _sum => _lines.fold<double>(0, (s, l) => s + l.value);
@@ -2691,14 +2785,30 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   bool get _anyCredit => _lines.any((l) => l.method == 'credit' && l.value > 0);
 
   /// Los métodos primero (el primero es el representativo de la venta) y el
-  /// saldo a favor al final.
-  List<SalePaymentLine> _payments() => [
-        if (!_coveredByCredit)
-          for (final l in _lines)
-            if (l.value > 0) SalePaymentLine(method: l.method, amount: l.value),
-        if (widget.creditApplied > 0)
-          SalePaymentLine(method: 'credit_note', amount: widget.creditApplied),
-      ];
+  /// saldo a favor al final. El recargo por tarjeta va sumado a la primera
+  /// línea de tarjeta: es lo que de verdad se pasa por el datáfono, y así los
+  /// pagos cubren el total con la línea del recargo.
+  List<SalePaymentLine> _payments() {
+    var surcharge = _surcharge.amount;
+    final payments = <SalePaymentLine>[];
+    if (!_coveredByCredit) {
+      for (final l in _lines) {
+        if (l.value <= 0) continue;
+        var amount = l.value;
+        if (l.method == 'card' && surcharge > 0) {
+          amount = fromCents(toCents(amount) + toCents(surcharge));
+          surcharge = 0;
+        }
+        payments.add(SalePaymentLine(method: l.method, amount: amount));
+      }
+    }
+    if (widget.creditApplied > 0) {
+      payments.add(
+        SalePaymentLine(method: 'credit_note', amount: widget.creditApplied),
+      );
+    }
+    return payments;
+  }
 
   void _add() => setState(() {
     _lines.add(_PayLine(method: 'cash'));
@@ -2723,8 +2833,9 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   /// bloqueó por venir después del cobro), el cuadro pasa a la vista previa
   /// con su botón Imprimir. Si el negocio no imprime comprobante, se cierra.
   Future<void> _onConfirm() async {
+    _redraftTimer?.cancel();
     setState(() => _submitting = true);
-    final job = await widget.onCheckout(_payments());
+    final job = await widget.onCheckout(_payments(), _surcharge.amount);
     if (!mounted) return;
     if (job == null) {
       // Venta fallida (error ya mostrado) o sin comprobante que imprimir. En
@@ -2747,6 +2858,29 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       _submitting = false;
       _printJob = job;
     });
+  }
+
+  /// Lo que se puso en las líneas de tarjeta, sin el recargo.
+  double get _cardSum => _lines
+      .where((l) => l.method == 'card')
+      .fold<double>(0, (s, l) => s + l.value);
+
+  Widget _surchargeRow(String label, String value, {bool strong = false}) {
+    final style = TextStyle(
+      fontSize: 13,
+      fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+      color: strong ? AppTokens.primary : AppTokens.foreground,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: style),
+          Text(value, style: style),
+        ],
+      ),
+    );
   }
 
   /// Panel de la factura (borrador) al lado de los pagos.
@@ -2785,7 +2919,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
         initialPaperSize: _paperSize,
       );
     }
-    final draft = widget.draft;
+    final draft = _draft;
+    final surcharge = _surcharge;
 
     const contentPad = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
     OutlineInputBorder border() => OutlineInputBorder(
@@ -2937,8 +3072,10 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                                 ),
                               )
                               .toList(growable: false),
-                          onChanged: (v) =>
-                              setState(() => _lines[i].method = v ?? 'cash'),
+                          onChanged: (v) {
+                            setState(() => _lines[i].method = v ?? 'cash');
+                            _scheduleRedraft();
+                          },
                         ),
                       ),
                     ),
@@ -2973,6 +3110,23 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                   ],
                 ),
               ),
+            if (surcharge.amount > 0) ...[
+              _surchargeRow(
+                'Recargo por tarjeta '
+                '(${CardSurcharge.rateLabel(widget.cardSurchargeRate)}%)',
+                '+ ${money(surcharge.amount)}',
+              ),
+              _surchargeRow(
+                'Total de la factura',
+                money(widget.total + surcharge.amount),
+              ),
+              _surchargeRow(
+                'Pasar por tarjeta',
+                money(_cardSum + surcharge.amount),
+                strong: true,
+              ),
+              const SizedBox(height: 6),
+            ],
             if (_coveredByCredit)
               const SizedBox.shrink()
             else if (_anyCredit)

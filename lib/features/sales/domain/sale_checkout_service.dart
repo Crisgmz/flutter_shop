@@ -516,6 +516,55 @@ class CreditSplit {
   final double remaining;
 }
 
+/// Recargo por pago con tarjeta (`app_settings.card_surcharge_rate`, migración
+/// 114): un % de la parte de la venta que se paga con tarjeta. Se cobra como
+/// una línea más de la venta, así que también sube el total de la factura.
+///
+/// Los montos de los pagos son la parte de la venta que cubre cada método,
+/// sin recargo; por la tarjeta se pasa esa parte más el recargo.
+///
+///     venta 1,000 · 5% · todo con tarjeta            → recargo 50, total 1,050
+///     venta 1,000 · 5% · 600 efectivo + 400 tarjeta  → recargo 20, total 1,020
+///     venta 1,000 · 5% · 1,000 efectivo + 200 tarjeta → recargo 0: la tarjeta
+///                                                       no pagó nada de la venta
+class CardSurcharge {
+  const CardSurcharge._({required this.base, required this.amount});
+
+  static const none = CardSurcharge._(base: 0, amount: 0);
+
+  factory CardSurcharge.of({
+    required double due,
+    required double cardPaid,
+    required double otherPaid,
+    required double rate,
+  }) {
+    if (rate <= 0 || cardPaid <= 0 || due <= 0) return none;
+    // Lo que la tarjeta paga DE LA VENTA: lo que los otros métodos no cubren,
+    // hasta lo que se puso en tarjeta. Lo demás es cambio, y al cambio no se
+    // le cobra recargo.
+    final uncoveredC = toCents(due) - toCents(otherPaid);
+    final cardC = toCents(cardPaid);
+    final baseC = uncoveredC <= 0
+        ? 0.0
+        : (uncoveredC < cardC ? uncoveredC : cardC);
+    // La tasa es numeric(5,2): en centésimas enteras el cálculo es exacto.
+    final rateCents = (rate * 100).roundToDouble();
+    final amountC = (baseC * rateCents / 10000).roundToDouble();
+    return CardSurcharge._(base: fromCents(baseC), amount: fromCents(amountC));
+  }
+
+  /// Parte de la venta que se paga con tarjeta.
+  final double base;
+
+  /// El recargo: lo que se agrega a la venta y se pasa de más por la tarjeta.
+  final double amount;
+
+  /// `5` → `"5"`, `3.5` → `"3.5"`: para "Recargo por tarjeta (5%)".
+  static String rateLabel(double rate) => rate == rate.roundToDouble()
+      ? rate.toStringAsFixed(0)
+      : rate.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
+}
+
 /// Bruto de la línea en centavos: `round(unit_price × quantity, 2)`.
 double grossCents(double quantity, double unitPrice) {
   // La cantidad admite hasta 3 decimales (ver [round3]); en milésimas enteras
