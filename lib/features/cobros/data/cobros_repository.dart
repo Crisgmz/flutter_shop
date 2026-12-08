@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../shared/io/storage_image_loader.dart';
 import '../../printing/data/account_statement.dart';
 import '../../printing/data/printing.dart';
+import '../../cash_register/data/open_cash_session.dart';
 
 class ReceivableSale {
   ReceivableSale({
@@ -220,7 +221,11 @@ class CobrosRepository {
         .toList(growable: false);
   }
 
-  Future<void> registerPayment(CobrosPaymentInput input) async {
+  /// [cashSessionId]: la caja activa del POS, si hay una.
+  Future<void> registerPayment(
+    CobrosPaymentInput input, {
+    String? cashSessionId,
+  }) async {
     final branchId = await _currentBranchId();
     if (branchId == null) {
       throw Exception('No hay sucursal asignada para este usuario.');
@@ -247,7 +252,13 @@ class CobrosRepository {
     }
 
     final clientId = sale['client_id']?.toString();
-    final openCashSessionId = await _currentOpenCashSessionId(branchId);
+    // Caja compartida: el abono cae en la sesión que trabaja el cajero, la
+    // haya abierto él o el compañero.
+    final openCashSessionId = (await findOpenCashSessionRow(
+      _client,
+      branchId: branchId,
+      activeSessionId: cashSessionId,
+    ))?['id']?.toString();
 
     await _client.from('payments').insert({
       'branch_id': branchId,
@@ -849,24 +860,6 @@ class CobrosRepository {
     if (result == null) return null;
     final value = result.toString();
     return value.isEmpty ? null : value;
-  }
-
-  /// Sesión de caja abierta DEL USUARIO ACTUAL. Con multi-caja cada cajero
-  /// tiene su propia sesión; los abonos van a la sesión del que los registra.
-  Future<String?> _currentOpenCashSessionId(String branchId) async {
-    final userId = _client.auth.currentUser?.id;
-    if (userId == null) return null;
-    final rows = await _client
-        .from('cash_sessions')
-        .select('id')
-        .eq('branch_id', branchId)
-        .eq('status', 'open')
-        .eq('opened_by', userId)
-        .order('opened_at', ascending: false)
-        .limit(1);
-
-    if (rows.isEmpty) return null;
-    return (rows.first as Map)['id']?.toString();
   }
 }
 

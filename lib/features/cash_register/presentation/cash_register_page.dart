@@ -78,8 +78,9 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                       )
                     : DataTable(
                         columns: [
-                          if (canSeeAllCashiers)
-                            const DataColumn(label: Text('Cajero')),
+                          // Para todos: con la caja compartida la lista del
+                          // cajero también trae los turnos de sus compañeros.
+                          const DataColumn(label: Text('Cajero')),
                           const DataColumn(label: Text('Apertura')),
                           const DataColumn(label: Text('Cierre')),
                           const DataColumn(label: Text('Estado')),
@@ -99,11 +100,10 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                             .map(
                               (session) => DataRow(
                                 cells: [
-                                  if (canSeeAllCashiers)
-                                    DataCell(Text(
-                                      data.cashierNameBySessionId[session.id] ??
-                                          '-',
-                                    )),
+                                  DataCell(Text(
+                                    data.cashierNameBySessionId[session.id] ??
+                                        '-',
+                                  )),
                                   DataCell(Text(formatDateTime(session.openedAt))),
                                   DataCell(Text(
                                     session.closedAt == null
@@ -679,22 +679,18 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(cashRegisterRepositoryProvider);
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
-    final userInfo = ref.read(shellUserInfoProvider).valueOrNull;
     final canSeeReconciliation = ref.read(canViewCashReconciliationProvider);
 
     try {
       await Printing.layoutPdf(
         name: 'cierre-caja-${session.id.substring(0, 8)}',
         onLayout: (_) async {
-          final movements = await repo.fetchMovementsForSession(session.id);
-          final metrics = await repo.fetchSessionMetrics(session.id);
+          final report = await repo.fetchClosureReport(session);
           return const CashClosurePdfBuilder().build(
             session: session,
-            metrics: metrics,
-            movements: movements,
+            report: report,
             widthMm: widthMm,
             branchName: branchName,
-            cashierName: userInfo?.displayName,
             includeReconciliation: canSeeReconciliation,
           );
         },

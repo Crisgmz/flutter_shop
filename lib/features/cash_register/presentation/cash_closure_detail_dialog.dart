@@ -22,28 +22,22 @@ class CashClosureDetailDialog extends ConsumerStatefulWidget {
 
 class _CashClosureDetailDialogState
     extends ConsumerState<CashClosureDetailDialog> {
-  late Future<_DetailBundle> _bundleFuture;
+  late Future<CashClosureReport> _reportFuture;
 
   @override
   void initState() {
     super.initState();
-    _bundleFuture = _loadBundle();
-  }
-
-  Future<_DetailBundle> _loadBundle() async {
-    final repo = ref.read(cashRegisterRepositoryProvider);
-    final movements = await repo.fetchMovementsForSession(widget.session.id);
-    final metrics = await repo.fetchSessionMetrics(widget.session.id);
-    return _DetailBundle(movements: movements, metrics: metrics);
+    _reportFuture = ref
+        .read(cashRegisterRepositoryProvider)
+        .fetchClosureReport(widget.session);
   }
 
   /// Web: el `await build()` previo rompía el user gesture y la ventana
   /// de impresión quedaba bloqueada. Generamos el PDF dentro de
   /// `onLayout` para que `Printing.layoutPdf` se llame inmediatamente
   /// al click.
-  Future<void> _print(double widthMm, _DetailBundle bundle) async {
+  Future<void> _print(double widthMm, CashClosureReport report) async {
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
-    final userInfo = ref.read(shellUserInfoProvider).valueOrNull;
     final canSeeReconciliation =
         ref.read(canViewCashReconciliationProvider);
 
@@ -51,11 +45,9 @@ class _CashClosureDetailDialogState
       name: 'cierre-caja-${widget.session.id.substring(0, 8)}',
       onLayout: (_) => const CashClosurePdfBuilder().build(
         session: widget.session,
-        metrics: bundle.metrics,
-        movements: bundle.movements,
+        report: report,
         widthMm: widthMm,
         branchName: branchName,
-        cashierName: userInfo?.displayName,
         // Sin permiso de cuadre el papel tampoco lo lleva: si no, el cierre a
         // ciegas se rompe con solo darle a imprimir.
         includeReconciliation: canSeeReconciliation,
@@ -89,8 +81,8 @@ class _CashClosureDetailDialogState
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
-        child: FutureBuilder<_DetailBundle>(
-          future: _bundleFuture,
+        child: FutureBuilder<CashClosureReport>(
+          future: _reportFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const SizedBox(
@@ -117,17 +109,17 @@ class _CashClosureDetailDialogState
                 ),
               );
             }
-            final bundle = snapshot.data!;
+            final report = snapshot.data!;
             return _DialogBody(
               session: widget.session,
-              bundle: bundle,
+              report: report,
               showReconciliation:
                   ref.watch(canViewCashReconciliationProvider),
               onPrintCashCount: widget.session.closingBreakdown.isEmpty
                   ? null
                   : _printCashCount,
-              onPrint58: () => _print(58, bundle),
-              onPrint80: () => _print(80, bundle),
+              onPrint58: () => _print(58, report),
+              onPrint80: () => _print(80, report),
             );
           },
         ),
@@ -136,17 +128,10 @@ class _CashClosureDetailDialogState
   }
 }
 
-class _DetailBundle {
-  _DetailBundle({required this.movements, required this.metrics});
-
-  final List<CashMovementEntity> movements;
-  final CashSessionMetrics metrics;
-}
-
 class _DialogBody extends StatelessWidget {
   const _DialogBody({
     required this.session,
-    required this.bundle,
+    required this.report,
     required this.showReconciliation,
     required this.onPrintCashCount,
     required this.onPrint58,
@@ -158,7 +143,7 @@ class _DialogBody extends StatelessWidget {
   final bool showReconciliation;
 
   final CashSessionEntity session;
-  final _DetailBundle bundle;
+  final CashClosureReport report;
   /// Reimprime el desglose por denominación. Null en cierres viejos, que se
   /// guardaron antes de que el conteo se persistiera.
   final VoidCallback? onPrintCashCount;
@@ -168,7 +153,7 @@ class _DialogBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final metrics = bundle.metrics;
+    final metrics = report.metrics;
     final expectedCash =
         metrics.expectedCashFromOpening(session.openingAmount);
     final diff = session.differenceAmount;
@@ -222,8 +207,11 @@ class _DialogBody extends StatelessWidget {
               children: [
                 _section('Sesión'),
                 _kv('Apertura', formatDateTime(session.openedAt)),
-                if (session.closedAt != null)
+                _kv('Abrió', report.nameOf(session.openedBy)),
+                if (session.closedAt != null) ...[
                   _kv('Cierre', formatDateTime(session.closedAt!)),
+                  _kv('Cerró', report.nameOf(session.closedBy)),
+                ],
                 if (session.notes != null && session.notes!.trim().isNotEmpty)
                   _kv('Notas', session.notes!.trim()),
                 const SizedBox(height: 16),
@@ -267,10 +255,23 @@ class _DialogBody extends StatelessWidget {
                     valueColor:
                         diff < 0 ? AppTokens.destructive : const Color(0xFF16A34A),
                   ),
-                if (showReconciliation && bundle.movements.isNotEmpty) ...[
+                if (showReconciliation && metrics.byCashier.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _section('Por cajero'),
+                  for (final c in metrics.byCashier) ...[
+                    _kv(
+                      '${report.nameOf(c.userId)} · ${c.salesCount} '
+                      '${c.salesCount == 1 ? "venta" : "ventas"}',
+                      money(c.salesTotal),
+                      bold: true,
+                    ),
+                    _kv('  Ingreso efectivo', money(c.cashIncome)),
+                  ],
+                ],
+                if (showReconciliation && report.movements.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _section('Movimientos manuales'),
-                  for (final mv in bundle.movements)
+                  for (final mv in report.movements)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Row(

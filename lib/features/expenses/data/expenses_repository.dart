@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/io/storage_image_loader.dart';
 import '../../printing/data/printing.dart';
+import '../../cash_register/data/open_cash_session.dart';
 
 class ExpenseSupplier {
   ExpenseSupplier({required this.id, required this.name});
@@ -184,10 +185,13 @@ class ExpensesRepository {
       throw Exception('El monto debe ser mayor que 0.');
     }
 
-    final resolvedSessionId =
-        (cashSessionId != null && cashSessionId.isNotEmpty)
-        ? cashSessionId
-        : await _currentOpenCashSessionId(branchId);
+    // La caja activa del POS si sigue abierta; si no (la cerró el compañero,
+    // o se entró directo a Gastos), la sesión que trabaja el usuario.
+    final resolvedSessionId = (await findOpenCashSessionRow(
+      _client,
+      branchId: branchId,
+      activeSessionId: cashSessionId,
+    ))?['id']?.toString();
 
     await _client.from('expenses').insert({
       'branch_id': branchId,
@@ -385,23 +389,6 @@ class ExpensesRepository {
       ),
       dispatchPayload: const <String, dynamic>{},
     );
-  }
-
-  /// Sesión de caja abierta DEL USUARIO ACTUAL (multi-caja).
-  Future<String?> _currentOpenCashSessionId(String branchId) async {
-    final userId = _client.auth.currentUser?.id;
-    if (userId == null) return null;
-    final rows = await _client
-        .from('cash_sessions')
-        .select('id')
-        .eq('branch_id', branchId)
-        .eq('status', 'open')
-        .eq('opened_by', userId)
-        .order('opened_at', ascending: false)
-        .limit(1);
-
-    if (rows.isEmpty) return null;
-    return (rows.first as Map)['id']?.toString();
   }
 
   Future<String?> _currentBranchId() async {

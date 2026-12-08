@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'cash_change.dart';
+import 'open_cash_session.dart';
 
 /// Valor del filtro de caja que significa "no recortar por caja".
 const kAllCashRegisters = '__all__';
@@ -18,6 +19,7 @@ class CashSessionEntity {
     required this.closedAt,
     this.cashRegisterId,
     this.openedBy,
+    this.closedBy,
     this.closingBreakdown = const <int, int>{},
   });
 
@@ -39,11 +41,23 @@ class CashSessionEntity {
   /// del cajero cuando la lista mezcla varios (vista admin/supervisor).
   final String? openedBy;
 
+  /// Usuario que cerró la sesión. En una caja compartida no tiene por qué
+  /// ser quien la abrió: el turno se entrega con la sesión abierta.
+  final String? closedBy;
+
   /// Conteo del cierre por denominación (migración 85). Vacío en las sesiones
   /// cerradas antes de que se guardara el desglose.
   final Map<int, int> closingBreakdown;
 
   bool get isOpen => status == 'open';
+
+  /// Quién trabajó la sesión, para rotular la fila: el que la abrió y, si la
+  /// cerró otro, también ese ("cajera2 → cajera1").
+  String staffLabel(Map<String, String> namesById) {
+    final opener = namesById[openedBy] ?? 'Cajero';
+    if (closedBy == null || closedBy == openedBy) return opener;
+    return '$opener → ${namesById[closedBy] ?? 'Cajero'}';
+  }
 
   factory CashSessionEntity.fromMap(Map<String, dynamic> map) {
     return CashSessionEntity(
@@ -67,9 +81,16 @@ class CashSessionEntity {
       notes: map['notes']?.toString(),
       cashRegisterId: _nullIfEmpty(map['cash_register_id']?.toString()),
       openedBy: _nullIfEmpty(map['opened_by']?.toString()),
+      closedBy: _nullIfEmpty(map['closed_by']?.toString()),
     );
   }
 }
+
+/// Columnas de `cash_sessions` que lee [CashSessionEntity.fromMap].
+const _sessionColumns =
+    'id, status, opened_at, closed_at, opening_amount, expected_amount, '
+    'closing_amount, difference_amount, closing_breakdown, notes, '
+    'cash_register_id, opened_by, closed_by';
 
 class CashSessionMetrics {
   CashSessionMetrics({
@@ -89,6 +110,7 @@ class CashSessionMetrics {
     this.cashDeposits = 0,
     this.cashWithdrawals = 0,
     this.cashAdjustments = 0,
+    this.byCashier = const [],
   });
 
   final double totalPayments;
@@ -147,6 +169,11 @@ class CashSessionMetrics {
   /// (sobrante declarado por el cajero).
   final double cashAdjustments;
 
+  /// Lo que hizo cada usuario dentro de la sesión, de mayor a menor venta.
+  /// En una caja compartida es lo único que dice quién vendió y quién cobró
+  /// el efectivo: la sesión la abre uno y la puede cerrar otro.
+  final List<CashierSessionTotals> byCashier;
+
   double get netPayments => _round2(totalPayments - totalExpenses);
 
   /// "Ingreso efectivo": el efectivo cobrado que SE QUEDA en la gaveta.
@@ -192,6 +219,52 @@ class CashSessionMetrics {
   }
 }
 
+/// Ventas y efectivo de un usuario dentro de una sesión de caja.
+///
+/// Las ventas (cantidad, total, devuelta) se le cargan a quien hizo la venta
+/// (`sales.created_by`); el efectivo cobrado, a quien registró el pago
+/// (`payments.created_by`), porque un abono desde Cobros lo puede cobrar otro.
+/// La suma de [cashIncome] de todos da el `cashIncome` de la sesión.
+class CashierSessionTotals {
+  const CashierSessionTotals({
+    required this.userId,
+    required this.salesCount,
+    required this.salesTotal,
+    required this.cashIncome,
+  });
+
+  /// Vacío si la fila no guardó usuario.
+  final String userId;
+  final int salesCount;
+  final double salesTotal;
+
+  /// Efectivo que se quedó en la gaveta por este usuario: lo cobrado en
+  /// efectivo menos la devuelta de sus ventas (misma fórmula que
+  /// [CashSessionMetrics.cashIncome]).
+  final double cashIncome;
+}
+
+/// Ver [CashRegisterRepository.fetchClosureReport].
+class CashClosureReport {
+  const CashClosureReport({
+    required this.metrics,
+    required this.movements,
+    required this.staffNames,
+  });
+
+  final CashSessionMetrics metrics;
+  final List<CashMovementEntity> movements;
+
+  /// Nombre por id de usuario (quien abrió, cerró y cada cajero de
+  /// `metrics.byCashier`).
+  final Map<String, String> staffNames;
+
+  String nameOf(String? userId) {
+    if (userId == null || userId.isEmpty) return 'Sin usuario';
+    return staffNames[userId] ?? 'Cajero';
+  }
+}
+
 class CashRegisterData {
   CashRegisterData({
     required this.openSession,
@@ -206,9 +279,9 @@ class CashRegisterData {
   final CashSessionMetrics? openMetrics;
   final List<CashSessionEntity> recentSessions;
 
-  /// Nombre del cajero que abrió cada sesión de `recentSessions`. Solo se
-  /// llena cuando la lista trae sesiones de varios usuarios (admin/supervisor):
-  /// sin esto las filas de distintos cajeros son indistinguibles.
+  /// Quién trabajó cada sesión de `recentSessions`
+  /// ([CashSessionEntity.staffLabel]). Se llena para todos: con la caja
+  /// compartida también la lista del cajero trae sesiones de sus compañeros.
   final Map<String, String> cashierNameBySessionId;
 
   /// Esperado REAL (fórmula completa de `expectedCashFromOpening`) por cada
@@ -429,32 +502,17 @@ class CashRegisterRepository {
 
     final sessionRows = await _client
         .from('cash_sessions')
-        .select(
-          'id, status, opened_at, closed_at, opening_amount, expected_amount, '
-          'closing_amount, difference_amount, notes, opened_by',
-        )
+        .select(_sessionColumns)
         .eq('branch_id', branchId)
         .eq('status', 'open')
         .order('opened_at', ascending: false);
 
     if (sessionRows.isEmpty) return const [];
 
-    // Nombres de cajeros en una sola query.
-    final cashierIds = <String>{
-      for (final r in sessionRows)
-        ((r as Map)['opened_by'] ?? '').toString(),
-    }..removeWhere((id) => id.isEmpty);
-    final profileRows = cashierIds.isEmpty
-        ? const <dynamic>[]
-        : await _client
-            .from('profiles')
-            .select('id, full_name')
-            .inFilter('id', cashierIds.toList());
-    final namesById = <String, String>{
-      for (final p in profileRows)
-        ((p as Map)['id'] ?? '').toString():
-            ((p)['full_name'] ?? '').toString(),
-    };
+    // Nombres de cajeros en una sola llamada.
+    final namesById = await fetchStaffNames([
+      for (final r in sessionRows) ((r as Map)['opened_by'] ?? '').toString(),
+    ]);
 
     // Métricas por sesión (en serie — pocos cajeros normalmente).
     final overviews = <CashSessionOverview>[];
@@ -515,9 +573,12 @@ class CashRegisterRepository {
       cashRegisterId: registerId,
       allCashiers: allCashiers,
     );
-    final cashierNameBySessionId = allCashiers
-        ? await _fetchCashierNames(recentSessions)
-        : const <String, String>{};
+    final staffNames = await fetchStaffNames([
+      for (final s in recentSessions) ...[s.openedBy, s.closedBy],
+    ]);
+    final cashierNameBySessionId = {
+      for (final s in recentSessions) s.id: s.staffLabel(staffNames),
+    };
     final pettyCashExpensesToday = await _fetchPettyCashExpensesToday(branchId);
 
     CashSessionMetrics? metrics;
@@ -665,54 +726,24 @@ class CashRegisterRepository {
         .eq('branch_id', branchId);
   }
 
-  /// Resuelve qué sesión opera la pantalla de Caja. Prioriza la caja ACTIVA
-  /// seleccionada en el POS; si no hay (o esa sesión ya no está abierta), cae
-  /// a la última abierta del usuario. Evita "ligar" cajas cuando un mismo
-  /// usuario tiene varias abiertas a la vez.
+  /// Sesión que opera la pantalla de Caja: la caja ACTIVA del POS si sigue
+  /// abierta; si no, la que abrió el usuario o la abierta en una de sus cajas
+  /// ([findOpenCashSessionRow]).
   Future<CashSessionEntity?> _fetchActiveOrLatestOpenSession(
     String branchId,
     String? activeSessionId,
   ) async {
-    if (activeSessionId != null && activeSessionId.isNotEmpty) {
-      final rows = await _client
-          .from('cash_sessions')
-          .select(
-            'id, status, opened_at, closed_at, opening_amount, expected_amount, closing_amount, difference_amount, closing_breakdown, notes, cash_register_id',
-          )
-          .eq('id', activeSessionId)
-          .eq('branch_id', branchId)
-          .eq('status', 'open')
-          .limit(1);
-      if (rows.isNotEmpty) {
-        return CashSessionEntity.fromMap(
-          Map<String, dynamic>.from(rows.first as Map),
-        );
-      }
-    }
-    return _fetchOpenSession(branchId);
-  }
-
-  /// Sesión abierta DEL USUARIO ACTUAL (multi-caja). Cada cajero abre y
-  /// cierra su propia caja.
-  Future<CashSessionEntity?> _fetchOpenSession(String branchId) async {
-    final userId = _client.auth.currentUser?.id;
-    if (userId == null) return null;
-    final rows = await _client
-        .from('cash_sessions')
-        .select(
-          'id, status, opened_at, closed_at, opening_amount, expected_amount, closing_amount, difference_amount, closing_breakdown, notes, cash_register_id',
-        )
-        .eq('branch_id', branchId)
-        .eq('status', 'open')
-        .eq('opened_by', userId)
-        .order('opened_at', ascending: false)
-        .limit(1);
-
-    if (rows.isEmpty) return null;
-    return CashSessionEntity.fromMap(
-      Map<String, dynamic>.from(rows.first as Map),
+    final row = await findOpenCashSessionRow(
+      _client,
+      branchId: branchId,
+      activeSessionId: activeSessionId,
+      columns: _sessionColumns,
     );
+    return row == null ? null : CashSessionEntity.fromMap(row);
   }
+
+  Future<CashSessionEntity?> _fetchOpenSession(String branchId) =>
+      _fetchActiveOrLatestOpenSession(branchId, null);
 
   /// Sesiones para el panel "Sesiones recientes".
   ///
@@ -728,12 +759,23 @@ class CashRegisterRepository {
     if (userId == null) return const [];
     var query = _client
         .from('cash_sessions')
-        .select(
-          'id, status, opened_at, closed_at, opening_amount, expected_amount, closing_amount, difference_amount, closing_breakdown, notes, cash_register_id, opened_by',
-        )
+        .select(_sessionColumns)
         .eq('branch_id', branchId);
     if (!allCashiers) {
-      query = query.eq('opened_by', userId);
+      // Caja compartida: el historial es el de SUS cajas, abra quien abra.
+      // Antes filtraba por `opened_by` y a cada cajero le salía el cierre de
+      // la sesión que abrió aunque la hubiera trabajado y cerrado el
+      // compañero (y no le salía la que él cerró). Lo abierto o cerrado por
+      // él se sigue incluyendo por las sesiones viejas sin caja.
+      final registerIds = await myCashRegisterIds(_client);
+      query = query.or(
+        [
+          'opened_by.eq.$userId',
+          'closed_by.eq.$userId',
+          if (registerIds.isNotEmpty)
+            'cash_register_id.in.(${registerIds.join(',')})',
+        ].join(','),
+      );
     }
     if (cashRegisterId != null) {
       query = query.eq('cash_register_id', cashRegisterId);
@@ -750,27 +792,58 @@ class CashRegisterRepository {
         .toList(growable: false);
   }
 
-  /// Nombre del cajero de cada sesión, en una sola query contra `profiles`.
-  Future<Map<String, String>> _fetchCashierNames(
-    List<CashSessionEntity> sessions,
-  ) async {
+  /// Nombre de cada empleado, por id. La RLS de `profiles` solo deja al
+  /// cajero leer su propio perfil, así que se pide a `staff_display_names`
+  /// (migración 113), que devuelve solo el nombre de los empleados de la
+  /// empresa. Si la migración todavía no está corrida, cae a `profiles`
+  /// (el admin igual los ve todos). Es un dato accesorio: nunca tumba la
+  /// pantalla, como mucho la fila dice "Cajero".
+  Future<Map<String, String>> fetchStaffNames(Iterable<String?> userIds) async {
     final ids = <String>{
-      for (final s in sessions)
-        if (s.openedBy != null && s.openedBy!.isNotEmpty) s.openedBy!,
-    };
+      for (final id in userIds)
+        if (id != null && id.isNotEmpty) id,
+    }.toList();
     if (ids.isEmpty) return const {};
-    final rows = await _client
-        .from('profiles')
-        .select('id, full_name')
-        .inFilter('id', ids.toList());
-    final byId = <String, String>{
-      for (final r in rows)
-        ((r as Map)['id'] ?? '').toString(): ((r)['full_name'] ?? '').toString(),
-    };
+    List<dynamic> rows;
+    try {
+      rows = await _client.rpc(
+        'staff_display_names',
+        params: {'p_user_ids': ids},
+      ) as List<dynamic>;
+    } on PostgrestException {
+      try {
+        rows = await _client
+            .from('profiles')
+            .select('id, full_name')
+            .inFilter('id', ids);
+      } on PostgrestException {
+        return const {};
+      }
+    }
     return {
-      for (final s in sessions)
-        if (s.openedBy != null) s.id: byId[s.openedBy] ?? 'Cajero',
+      for (final r in rows)
+        if (((r as Map)['full_name'] ?? '').toString().trim().isNotEmpty)
+          (r['id'] ?? '').toString(): r['full_name'].toString().trim(),
     };
+  }
+
+  /// Todo lo que muestra o imprime el detalle de un cierre: métricas,
+  /// movimientos manuales y el nombre de quien abrió, cerró y vendió.
+  Future<CashClosureReport> fetchClosureReport(
+    CashSessionEntity session,
+  ) async {
+    final movements = await fetchMovementsForSession(session.id);
+    final metrics = await fetchSessionMetrics(session.id);
+    final staffNames = await fetchStaffNames([
+      session.openedBy,
+      session.closedBy,
+      for (final c in metrics.byCashier) c.userId,
+    ]);
+    return CashClosureReport(
+      metrics: metrics,
+      movements: movements,
+      staffNames: staffNames,
+    );
   }
 
   /// Métricas (cobros, gastos, breakdown efectivo) para una sesión específica.
@@ -796,7 +869,7 @@ class CashRegisterRepository {
         .from('payments')
         // `sale_id` se necesita para saber cuánto de cada venta se cobró por
         // un método distinto al efectivo (ver "Efectivo sacado de caja").
-        .select('sale_id, amount, payment_method')
+        .select('sale_id, amount, payment_method, created_by')
         .eq('branch_id', branchId)
         .eq('cash_session_id', cashSessionId);
 
@@ -840,7 +913,7 @@ class CashRegisterRepository {
     // ventas de la sesión.
     final salesRows = await _client
         .from('sales')
-        .select('id, total_amount, change_amount, balance_due')
+        .select('id, total_amount, change_amount, balance_due, created_by')
         .eq('branch_id', branchId)
         .eq('cash_session_id', cashSessionId)
         .neq('status', 'voided');
@@ -900,17 +973,20 @@ class CashRegisterRepository {
       nonCashBySale[saleId] =
           (nonCashBySale[saleId] ?? 0) + _toDouble(row['amount']);
     }
-    var withdrawnForChange = 0.0;
+    final withdrawnBySale = <String, double>{};
     for (final item in salesRows) {
       final row = item as Map;
-      withdrawnForChange += changeWithdrawnFromDrawer(
+      final saleId = (row['id'] ?? '').toString();
+      withdrawnBySale[saleId] = changeWithdrawnFromDrawer(
         total: _toDouble(row['total_amount']),
         change: _toDouble(row['change_amount']),
-        nonCashPaid: nonCashBySale[(row['id'] ?? '').toString()] ?? 0,
+        nonCashPaid: nonCashBySale[saleId] ?? 0,
         balanceDue: _toDouble(row['balance_due']),
       );
     }
-    final cashWithdrawnForChange = _round2(withdrawnForChange);
+    final cashWithdrawnForChange = _round2(
+      withdrawnBySale.values.fold<double>(0, (sum, v) => sum + v),
+    );
 
     // Devoluciones de la sesión. Se cuentan UNA sola vez, por la tabla
     // `returns`: la migración 69 a propósito no inserta un movimiento de caja
@@ -984,6 +1060,11 @@ class CashRegisterRepository {
       cashDeposits: cashDeposits,
       cashWithdrawals: cashWithdrawals,
       cashAdjustments: cashAdjustments,
+      byCashier: cashierTotalsFor(
+        sales: salesRows,
+        payments: payments,
+        withdrawnBySale: withdrawnBySale,
+      ),
     );
   }
 
@@ -1427,3 +1508,53 @@ Map<int, int> _parseBreakdown(dynamic raw) {
 }
 
 double _round2(double value) => (value * 100).roundToDouble() / 100;
+
+/// Reparte una sesión por usuario ([CashierSessionTotals]).
+///
+/// [sales]: filas de `sales` sin anular (`id, total_amount, change_amount,
+/// created_by`). [payments]: filas de `payments` de la sesión
+/// (`amount, payment_method, created_by`). [withdrawnBySale]: efectivo que
+/// salió de la gaveta por la devuelta de cada venta
+/// ([changeWithdrawnFromDrawer]).
+///
+/// Por usuario: efectivo cobrado − (devuelta de sus ventas − lo que de esa
+/// devuelta salió de la gaveta). Sumado da [CashSessionMetrics.cashIncome].
+List<CashierSessionTotals> cashierTotalsFor({
+  required List<dynamic> sales,
+  required List<dynamic> payments,
+  required Map<String, double> withdrawnBySale,
+}) {
+  final byUser = <String, _CashierAccum>{};
+  _CashierAccum of(Map row) => byUser.putIfAbsent(
+    (row['created_by'] ?? '').toString(),
+    _CashierAccum.new,
+  );
+  for (final item in sales) {
+    final row = item as Map;
+    final withdrawn = withdrawnBySale[(row['id'] ?? '').toString()] ?? 0;
+    of(row)
+      ..salesCount += 1
+      ..salesTotal += _toDouble(row['total_amount'])
+      ..cashIncome -= _toDouble(row['change_amount']) - withdrawn;
+  }
+  for (final item in payments) {
+    final row = item as Map;
+    if ((row['payment_method'] ?? '').toString() != 'cash') continue;
+    of(row).cashIncome += _toDouble(row['amount']);
+  }
+  return [
+    for (final entry in byUser.entries)
+      CashierSessionTotals(
+        userId: entry.key,
+        salesCount: entry.value.salesCount,
+        salesTotal: _round2(entry.value.salesTotal),
+        cashIncome: _round2(entry.value.cashIncome),
+      ),
+  ]..sort((a, b) => b.salesTotal.compareTo(a.salesTotal));
+}
+
+class _CashierAccum {
+  int salesCount = 0;
+  double salesTotal = 0;
+  double cashIncome = 0;
+}

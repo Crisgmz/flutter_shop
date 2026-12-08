@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../printing/data/account_statement.dart';
+import '../../cash_register/data/open_cash_session.dart';
 
 /// Compra con saldo pendiente de pago a un proveedor (cuenta por pagar).
 /// Espejo de `ReceivableSale` del módulo de Cuentas por Cobrar.
@@ -217,7 +218,11 @@ class PayablesRepository {
         .toList(growable: false);
   }
 
-  Future<void> registerPayment(PayablePaymentInput input) async {
+  /// [cashSessionId]: la caja activa del POS, si hay una.
+  Future<void> registerPayment(
+    PayablePaymentInput input, {
+    String? cashSessionId,
+  }) async {
     final branchId = await _currentBranchId();
     if (branchId == null) {
       throw Exception('No hay sucursal asignada para este usuario.');
@@ -242,7 +247,13 @@ class PayablesRepository {
     }
 
     final supplierId = purchase['supplier_id']?.toString();
-    final openCashSessionId = await _currentOpenCashSessionId(branchId);
+    // Caja compartida: el pago sale de la sesión que trabaja el usuario, la
+    // haya abierto él o el compañero.
+    final openCashSessionId = (await findOpenCashSessionRow(
+      _client,
+      branchId: branchId,
+      activeSessionId: cashSessionId,
+    ))?['id']?.toString();
 
     await _client.from('supplier_payments').insert({
       'branch_id': branchId,
@@ -430,22 +441,6 @@ class PayablesRepository {
     if (result == null) return null;
     final value = result.toString();
     return value.isEmpty ? null : value;
-  }
-
-  Future<String?> _currentOpenCashSessionId(String branchId) async {
-    final userId = _client.auth.currentUser?.id;
-    if (userId == null) return null;
-    final rows = await _client
-        .from('cash_sessions')
-        .select('id')
-        .eq('branch_id', branchId)
-        .eq('status', 'open')
-        .eq('opened_by', userId)
-        .order('opened_at', ascending: false)
-        .limit(1);
-
-    if (rows.isEmpty) return null;
-    return (rows.first as Map)['id']?.toString();
   }
 }
 

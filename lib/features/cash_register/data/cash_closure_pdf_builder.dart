@@ -14,14 +14,12 @@ class CashClosurePdfBuilder {
 
   Future<Uint8List> build({
     required CashSessionEntity session,
-    required CashSessionMetrics metrics,
-    required List<CashMovementEntity> movements,
+    required CashClosureReport report,
     required double widthMm,
     String? branchName,
     String? branchAddress,
     String? branchPhone,
     String? branchTaxId,
-    String? cashierName,
     bool includeReconciliation = true,
   }) async {
     final doc = pw.Document(
@@ -42,14 +40,12 @@ class CashClosurePdfBuilder {
         pageFormat: format,
         build: (context) => _content(
           session: session,
-          metrics: metrics,
-          movements: movements,
+          report: report,
           isNarrow: isNarrow,
           branchName: branchName,
           branchAddress: branchAddress,
           branchPhone: branchPhone,
           branchTaxId: branchTaxId,
-          cashierName: cashierName,
           includeReconciliation: includeReconciliation,
         ),
       ),
@@ -60,16 +56,16 @@ class CashClosurePdfBuilder {
 
   pw.Widget _content({
     required CashSessionEntity session,
-    required CashSessionMetrics metrics,
-    required List<CashMovementEntity> movements,
+    required CashClosureReport report,
     required bool isNarrow,
     String? branchName,
     String? branchAddress,
     String? branchPhone,
     String? branchTaxId,
-    String? cashierName,
     bool includeReconciliation = true,
   }) {
+    final metrics = report.metrics;
+    final movements = report.movements;
     final baseFont = isNarrow ? 8.0 : 9.0;
     final titleFont = isNarrow ? 10.0 : 12.0;
     final emphasizedFont = isNarrow ? 9.5 : 11.0;
@@ -129,12 +125,15 @@ class CashClosurePdfBuilder {
             baseFont: baseFont),
         _kv('Estado:', session.isOpen ? 'Abierta' : 'Cerrada',
             baseFont: baseFont),
-        if (cashierName != null && cashierName.trim().isNotEmpty)
-          _kv('Cajero:', cashierName.trim(), baseFont: baseFont),
+        // Quien trabajo el turno, no quien imprime: en una caja compartida
+        // la sesion la abre uno y la puede cerrar otro.
         _kv('Apertura:', formatDateTime(session.openedAt), baseFont: baseFont),
-        if (session.closedAt != null)
+        _kv('Abrio:', report.nameOf(session.openedBy), baseFont: baseFont),
+        if (session.closedAt != null) ...[
           _kv('Cierre:', formatDateTime(session.closedAt!),
               baseFont: baseFont),
+          _kv('Cerro:', report.nameOf(session.closedBy), baseFont: baseFont),
+        ],
         _divider(),
         // Mismo orden y mismas lineas que el modal de detalle. Las etiquetas
         // van SIN tildes: el documento usa la Helvetica por defecto de `pdf`.
@@ -183,6 +182,27 @@ class CashClosurePdfBuilder {
             bold: true,
             rightColor: diff < 0 ? PdfColors.red700 : PdfColors.green700,
           ),
+        if (includeReconciliation && metrics.byCashier.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          _divider(),
+          pw.Text(
+            'POR CAJERO',
+            style: pw.TextStyle(
+              fontSize: baseFont,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+          pw.SizedBox(height: 2),
+          for (final c in metrics.byCashier) ...[
+            _kv(
+              '${report.nameOf(c.userId)} (${c.salesCount})',
+              money(c.salesTotal),
+              baseFont: baseFont,
+              bold: true,
+            ),
+            _kv('  Ingreso efectivo', money(c.cashIncome), baseFont: baseFont),
+          ],
+        ],
         if (includeReconciliation && movements.isNotEmpty) ...[
           pw.SizedBox(height: 4),
           _divider(),

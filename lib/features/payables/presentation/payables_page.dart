@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 
+import '../../cash_register/presentation/cash_register_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../shared/formatters/formatters.dart';
 import '../../../shared/responsive/responsive_layout.dart';
@@ -299,7 +300,10 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
 
     final repository = ref.read(payablesRepositoryProvider);
     try {
-      await repository.registerPayment(input);
+      await repository.registerPayment(
+        input,
+        cashSessionId: ref.read(activeCashSessionIdProvider),
+      );
       if (!mounted) return;
       ref.invalidate(payablesListProvider);
       ref.invalidate(supplierPaymentsProvider);
