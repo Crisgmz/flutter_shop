@@ -51,6 +51,12 @@ class CashSessionEntity {
 
   bool get isOpen => status == 'open';
 
+  /// El cierre a ciegas dura mientras la caja está abierta: lo que protege es
+  /// que el cajero no sepa si sobra antes de declarar su conteo. Ya cerrada,
+  /// el cuadre completo se ve e imprime con permiso o sin él.
+  bool showsReconciliation({required bool canViewLive}) =>
+      canViewLive || !isOpen;
+
   /// Quién trabajó la sesión, para rotular la fila: el que la abrió y, si la
   /// cerró otro, también ese ("cajera2 → cajera1").
   String staffLabel(Map<String, String> namesById) {

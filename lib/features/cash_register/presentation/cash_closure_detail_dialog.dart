@@ -38,8 +38,9 @@ class _CashClosureDetailDialogState
   /// al click.
   Future<void> _print(double widthMm, CashClosureReport report) async {
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
-    final canSeeReconciliation =
-        ref.read(canViewCashReconciliationProvider);
+    final canSeeReconciliation = widget.session.showsReconciliation(
+      canViewLive: ref.read(canViewCashReconciliationProvider),
+    );
 
     await Printing.layoutPdf(
       name: 'cierre-caja-${widget.session.id.substring(0, 8)}',
@@ -48,8 +49,8 @@ class _CashClosureDetailDialogState
         report: report,
         widthMm: widthMm,
         branchName: branchName,
-        // Sin permiso de cuadre el papel tampoco lo lleva: si no, el cierre a
-        // ciegas se rompe con solo darle a imprimir.
+        // Mismo criterio que la pantalla: con la caja abierta y sin permiso
+        // el papel no lleva el cuadre; ya cerrada, sale completo.
         includeReconciliation: canSeeReconciliation,
       ),
     );
@@ -113,8 +114,9 @@ class _CashClosureDetailDialogState
             return _DialogBody(
               session: widget.session,
               report: report,
-              showReconciliation:
-                  ref.watch(canViewCashReconciliationProvider),
+              showReconciliation: widget.session.showsReconciliation(
+                canViewLive: ref.watch(canViewCashReconciliationProvider),
+              ),
               onPrintCashCount: widget.session.closingBreakdown.isEmpty
                   ? null
                   : _printCashCount,

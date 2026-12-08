@@ -123,5 +123,13 @@ void main() {
     test('sin nombre conocido: "Cajero"', () {
       expect(session(openedBy: 'zz').staffLabel(names), 'Cajero');
     });
+
+    test('cuadre: a ciegas solo con la caja abierta y sin permiso', () {
+      final open = session(openedBy: 'c1');
+      final closed = session(openedBy: 'c1', closedBy: 'c1');
+      expect(open.showsReconciliation(canViewLive: false), isFalse);
+      expect(open.showsReconciliation(canViewLive: true), isTrue);
+      expect(closed.showsReconciliation(canViewLive: false), isTrue);
+    });
   });
 }

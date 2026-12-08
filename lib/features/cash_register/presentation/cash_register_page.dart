@@ -45,7 +45,8 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
           final role = accessAsync.valueOrNull?.roleCode;
           final canSeeAllCashiers = role == 'admin' || role == 'supervisor';
           // Mismo permiso que oculta los KPIs: la tabla de sesiones no puede
-          // filtrar el esperado y la diferencia por la puerta de atrás.
+          // filtrar el esperado de la caja abierta por la puerta de atrás.
+          // Las cerradas sí lo muestran (showsReconciliation).
           final canSeeReconciliation =
               ref.watch(canViewCashReconciliationProvider);
 
@@ -86,14 +87,12 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                           const DataColumn(label: Text('Estado')),
                           const DataColumn(
                               label: Text('Monto apertura'), numeric: true),
-                          if (canSeeReconciliation)
-                            const DataColumn(
-                                label: Text('Esperado'), numeric: true),
+                          const DataColumn(
+                              label: Text('Esperado'), numeric: true),
                           const DataColumn(
                               label: Text('Conteo cierre'), numeric: true),
-                          if (canSeeReconciliation)
-                            const DataColumn(
-                                label: Text('Diferencia'), numeric: true),
+                          const DataColumn(
+                              label: Text('Diferencia'), numeric: true),
                           const DataColumn(label: Text('Acciones')),
                         ],
                         rows: data.recentSessions
@@ -115,30 +114,35 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                                     status: session.isOpen ? 'open' : 'closed',
                                   )),
                                   DataCell(Text(money(session.openingAmount))),
-                                  if (canSeeReconciliation)
-                                    DataCell(_expectedCell(
-                                      session,
-                                      data.expectedByOpenSessionId,
-                                    )),
+                                  DataCell(
+                                    session.showsReconciliation(
+                                      canViewLive: canSeeReconciliation,
+                                    )
+                                        ? _expectedCell(
+                                            session,
+                                            data.expectedByOpenSessionId,
+                                          )
+                                        : const Text('—'),
+                                  ),
                                   DataCell(Text(
                                     session.closingAmount == null
                                         ? '-'
                                         : money(session.closingAmount!),
                                   )),
-                                  if (canSeeReconciliation)
-                                    DataCell(Text(
-                                      session.differenceAmount == null
-                                          ? '-'
-                                          : money(session.differenceAmount!),
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color:
-                                            session.differenceAmount != null &&
-                                                    session.differenceAmount! < 0
-                                                ? AppTokens.destructive
-                                                : null,
-                                      ),
-                                    )),
+                                  // La abierta no tiene diferencia todavía.
+                                  DataCell(Text(
+                                    session.differenceAmount == null
+                                        ? '-'
+                                        : money(session.differenceAmount!),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color:
+                                          session.differenceAmount != null &&
+                                                  session.differenceAmount! < 0
+                                              ? AppTokens.destructive
+                                              : null,
+                                    ),
+                                  )),
                                   DataCell(
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -162,10 +166,8 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                                         // El desglose firmado del cajero:
                                         // solo tiene sentido con la caja ya
                                         // cerrada y con conteo guardado
-                                        // (migración 85). Sin permiso de
-                                        // cuadre es lo único que puede
-                                        // reimprimir, y por eso vive acá y no
-                                        // solo en el snackbar del cierre.
+                                        // (migración 85). Vive acá y no solo
+                                        // en el snackbar del cierre.
                                         if (!session.isOpen &&
                                             session.closingBreakdown
                                                 .isNotEmpty) ...[
@@ -587,8 +589,7 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
         SnackBar(
           content: const Text('Caja cerrada correctamente.'),
           // El cajero se queda con su comprobante firmado de lo que entregó.
-          // Es lo único que puede imprimir cuando no ve el cuadre, y por eso
-          // se ofrece acá mismo y no en el detalle del cierre.
+          // El cuadre completo se reimprime desde la fila de la sesión.
           action: input.denominations.isEmpty
               ? null
               : SnackBarAction(
@@ -679,7 +680,10 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(cashRegisterRepositoryProvider);
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
-    final canSeeReconciliation = ref.read(canViewCashReconciliationProvider);
+    // Solo se reimprimen cerradas: ahí el cuadre sale completo para todos.
+    final canSeeReconciliation = session.showsReconciliation(
+      canViewLive: ref.read(canViewCashReconciliationProvider),
+    );
 
     try {
       await Printing.layoutPdf(
