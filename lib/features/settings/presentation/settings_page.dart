@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../../core/config/env.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../shared/responsive/responsive_layout.dart';
 import '../../../shared/services/dgii_lookup_service.dart';
@@ -12,7 +13,9 @@ import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/ncf_stock_banner.dart'
     show missingNcfCountProvider;
 import '../../../shared/widgets/ui_custom.dart';
+import '../../shell/presentation/shell_providers.dart';
 import '../data/settings_repository.dart';
+import 'app_settings_providers.dart';
 import 'ecf_request_card.dart';
 import 'settings_providers.dart';
 
@@ -740,6 +743,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  /// Busi Pos con una sola sucursal: la compañía toma el nombre de la
+  /// sucursal. Si falla, la sucursal ya quedó guardada.
+  Future<void> _companyFollowsBranch(String branchId, String name) async {
+    try {
+      final renamed = await ref
+          .read(companyBranchNameSyncProvider)
+          .companyFollowsBranch(branchId: branchId, branchName: name);
+      if (renamed) ref.invalidate(appSettingsProvider);
+    } catch (error) {
+      if (!mounted) return;
+      AppSnackBar.error(
+        context,
+        'Se guardó la sucursal, pero no el nombre de la compañía',
+        error,
+      );
+    }
+  }
+
   Future<void> _onEditBranch(SettingsBranch branch) async {
     final result = await showDialog<_BranchDialogResult>(
       context: context,
@@ -776,11 +797,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               timezoneName: result.timezoneName,
             ),
           );
+      await _companyFollowsBranch(branch.id, result.name);
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Sucursal actualizada')));
       ref.invalidate(settingsDataProvider);
+      ref.invalidate(shellBranchOptionsProvider);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1422,9 +1445,13 @@ class _BranchDialogState extends State<_BranchDialog> {
                     labelText: 'Nombre de la sucursal',
                     // Paso 6: el nombre en facturas y tickets es el de la
                     // compañía (`documentBusinessName`), no este.
-                    helperText: 'Para identificarla dentro del sistema. En '
-                        'facturas y tickets sale el "Nombre de la compañía" '
-                        'de Configuración global.',
+                    helperText: Env.syncsCompanyAndBranchName
+                        ? 'Con una sola sucursal es el mismo "Nombre de la '
+                              'compañía" de Configuración global: cambiar uno '
+                              'cambia el otro.'
+                        : 'Para identificarla dentro del sistema. En '
+                              'facturas y tickets sale el "Nombre de la '
+                              'compañía" de Configuración global.',
                     helperMaxLines: 3,
                   ),
                   validator: (value) {

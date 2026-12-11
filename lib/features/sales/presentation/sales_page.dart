@@ -2208,6 +2208,15 @@ class _SalesPageState extends ConsumerState<SalesPage> {
   /// el esperado en caja.
   Future<void> _processReturn() async {
     if (_cart.isEmpty) return;
+    // El permiso pudo quitarse con el modo ya abierto.
+    if (!ref.read(canProcessReturnProvider)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No tienes permiso para hacer devoluciones.'),
+        ),
+      );
+      return;
+    }
 
     // Última defensa antes de tocar el backend: si una línea trae más IMEIs
     // que unidades devueltas, el RPC reintegraría al inventario equipos que
@@ -3367,7 +3376,7 @@ class _PosModeToggle extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final access = ref.watch(roleAccessProvider);
+    final canReturn = ref.watch(canProcessReturnProvider);
     return Row(
       children: [
         _ModePill(
@@ -3377,7 +3386,7 @@ class _PosModeToggle extends ConsumerWidget {
           isActive: mode == PosMode.sale,
           onTap: () => onChange(PosMode.sale),
         ),
-        if (access.canVoidSale) ...[
+        if (canReturn) ...[
           const SizedBox(width: AppTokens.s10),
           _ModePill(
             label: 'Devolución',

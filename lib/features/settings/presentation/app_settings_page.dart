@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/env.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../shared/tax/itbis_mode.dart';
 import '../../../shared/widgets/app_snackbar.dart';
@@ -25,6 +26,7 @@ import '../../cash_register/presentation/cash_register_providers.dart';
 import '../../inventory/data/file_io_helper.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../inventory/presentation/inventory_providers.dart';
+import '../../shell/presentation/shell_providers.dart';
 import '../data/app_settings.dart';
 import 'app_settings_providers.dart';
 import 'settings_providers.dart';
@@ -70,6 +72,9 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
       await ref
           .read(appSettingsProvider.notifier)
           .updateField(column, value);
+      if (column == 'company_name') {
+        await _branchFollowsCompany(value?.toString() ?? '');
+      }
       if (!mounted) return;
       setState(() => _saveStatus = 'Guardado ✓');
       Future.delayed(const Duration(seconds: 2), () {
@@ -84,6 +89,26 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
         _hasError = true;
       });
       AppSnackBar.error(context, 'No se pudo guardar', error);
+    }
+  }
+
+  /// Busi Pos con una sola sucursal: la sucursal toma el nombre de la
+  /// compañía. Si falla, el nombre de la compañía ya quedó guardado.
+  Future<void> _branchFollowsCompany(String companyName) async {
+    try {
+      final renamed = await ref
+          .read(companyBranchNameSyncProvider)
+          .branchFollowsCompany(companyName);
+      if (!renamed) return;
+      ref.invalidate(shellBranchOptionsProvider);
+      ref.invalidate(settingsDataProvider);
+    } catch (error) {
+      if (!mounted) return;
+      AppSnackBar.error(
+        context,
+        'Se guardó el nombre de la compañía, pero no el de la sucursal',
+        error,
+      );
     }
   }
 
@@ -909,8 +934,12 @@ class _CompanyInfoSection extends StatelessWidget {
           value: settings.companyName,
           column: 'company_name',
           hint: 'Mi Negocio S.R.L.',
-          helper: 'Sale en el encabezado de facturas, tickets, cotizaciones '
-              'y recibos. Vacío = el nombre de la sucursal.',
+          helper: Env.syncsCompanyAndBranchName
+              ? 'Sale en el encabezado de facturas, tickets, cotizaciones y '
+                    'recibos. Con una sola sucursal, la sucursal lleva este '
+                    'mismo nombre.'
+              : 'Sale en el encabezado de facturas, tickets, cotizaciones '
+                    'y recibos. Vacío = el nombre de la sucursal.',
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),

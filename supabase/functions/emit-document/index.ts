@@ -14,6 +14,7 @@
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { createAlanubeClient, AlanubeClient, AlanubeError } from '../_shared/alanube-client.ts'
 import { classifyAlanubeFailure } from '../_shared/emission-outcome.ts'
+import { splitNorma0707Items } from '../_shared/ecf-norma-0707.ts'
 // El armado del e-CF es COPIA VERBATIM de mangospos (`_shared/ecf-payload.ts`
 // + dgii-rounding.ts + ecf-tax-lines.ts, con sus pruebas): ahí están los
 // arreglos que salieron de rechazos reales de Alanube y la DGII (largo de
@@ -120,6 +121,7 @@ interface SaleItem {
   line_subtotal: number | null
   line_tax: number | null
   line_total: number | null
+  itbis_mode: string | null
 }
 
 interface AlanubeSubmitResponse {
@@ -399,14 +401,15 @@ async function loadContext(
   if (doc.sale_id) {
     const { data: itemRows, error: itemsErr } = await supabase
       .from('sale_items')
-      .select('id, description, quantity, unit_price, discount_amount, tax_rate, line_subtotal, line_tax, line_total')
+      .select('id, description, quantity, unit_price, discount_amount, tax_rate, line_subtotal, line_tax, line_total, itbis_mode')
       .eq('sale_id', doc.sale_id)
 
     if (itemsErr) {
       console.error('load sale_items failed:', itemsErr)
       return null
     }
-    items = (itemRows ?? []) as SaleItem[]
+    // Norma 07-2007: 10% gravado + 90% exento, ver ecf-norma-0707.ts.
+    items = splitNorma0707Items((itemRows ?? []) as SaleItem[])
   }
 
   // Nota de crédito: sus campos y el comprobante que anula (su e-NCF y su

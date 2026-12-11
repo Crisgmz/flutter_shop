@@ -43,6 +43,14 @@ const kSalesBelowMinPricePermission = 'sales.below_min_price';
 /// fábrica solo el admin; el dueño se lo puede dar a otro usuario.
 const kSalesConvertProformaPermission = 'sales.convert_proforma';
 
+/// Código del permiso "Crear y asignar cajas" (migración 119). De fábrica solo
+/// el admin; el dueño se lo puede dar a un cajero.
+const kCashRegistersManagePermission = 'cash.registers';
+
+/// Código del permiso "Hacer devoluciones" (migración 120). De fábrica admin y
+/// supervisor; el dueño se lo puede dar a un cajero.
+const kSalesReturnPermission = 'sales.return';
+
 /// Código del permiso "Administrar NCF" (`permissions.code`). Ningún rol lo
 /// trae en `role_permissions`: en la base pasa el admin (`is_admin()`) o quien
 /// tenga el override. Lo exige `resolve_uncertain_ecf_emission` (migración 101).
@@ -200,6 +208,35 @@ final canManageNcfProvider = Provider<bool>((ref) {
   return access.hasPermission(
     kNcfManagePermission,
     roleDefault: access.isAdmin,
+  );
+});
+
+/// ¿Puede el usuario crear cajas y elegir quién usa cada una (Ventas → "Nueva
+/// caja" / "Asignar caja" y el botón de permisos de cada caja)?
+///
+/// Por rol: solo admin. Un override sobre `cash.registers` manda en ambos
+/// sentidos: el dueño se lo da a un cajero. La RLS de `cash_registers` y
+/// `cash_register_users` acepta el mismo permiso (migración 119); además deja
+/// al supervisor, como siempre, aunque aquí no vea los botones sin el permiso.
+final canManageCashRegistersProvider = Provider<bool>((ref) {
+  final access = ref.watch(roleAccessProvider);
+  return access.hasPermission(
+    kCashRegistersManagePermission,
+    roleDefault: access.isAdmin,
+  );
+});
+
+/// ¿Puede el usuario hacer devoluciones (modo "Devolución" del POS)?
+///
+/// Por rol: admin y supervisor, los mismos que antes veían el modo. Un override
+/// sobre `sales.return` manda en ambos sentidos: el dueño se lo da a un cajero.
+/// En la base `process_return` (compartida con shop-plus) no mira el rol, así
+/// que el cajero con permiso no necesita nada más allá.
+final canProcessReturnProvider = Provider<bool>((ref) {
+  final access = ref.watch(roleAccessProvider);
+  return access.hasPermission(
+    kSalesReturnPermission,
+    roleDefault: access.canVoidSale,
   );
 });
 

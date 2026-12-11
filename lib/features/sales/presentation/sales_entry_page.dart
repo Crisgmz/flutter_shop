@@ -54,8 +54,9 @@ class _SalesCashRegisterPickerState
   /// Cuenta nueva sin cajas: el cuadro de "Nueva caja" se abre solo, una vez.
   bool _createPrompted = false;
 
-  /// Admin/supervisor: crea la caja con sus permisos ahí mismo. Si quien la
-  /// creó quedó con permiso, sigue directo a abrirla para vender.
+  /// Quien tiene "Crear y asignar cajas" (de fábrica, el admin): crea la caja
+  /// con sus permisos ahí mismo. Si quien la creó quedó con permiso, sigue
+  /// directo a abrirla para vender.
   Future<void> _createCaja() async {
     final caja = await createCashRegisterWithDialog(context);
     if (caja == null || !mounted) return;
@@ -71,6 +72,9 @@ class _SalesCashRegisterPickerState
   Widget build(BuildContext context) {
     final role = ref.watch(roleAccessProvider);
     final canSeeAll = role.isAdmin || role.isSupervisor;
+    // Crear cajas y elegir quién las usa: permiso `cash.registers` (de
+    // fábrica solo el admin; el dueño se lo puede dar a un cajero).
+    final canManageCajas = ref.watch(canManageCashRegistersProvider);
     // Admin/supervisor ven el catálogo completo de la sucursal. El cajero
     // solo ve las cajas a las que está explícitamente asignado.
     final cajasAsync = canSeeAll
@@ -107,7 +111,11 @@ class _SalesCashRegisterPickerState
       });
     }
 
-    if (canSeeAll && !_createPrompted && cajas != null && cajas.isEmpty) {
+    if (canSeeAll &&
+        canManageCajas &&
+        !_createPrompted &&
+        cajas != null &&
+        cajas.isEmpty) {
       _createPrompted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _createCaja();
@@ -131,19 +139,27 @@ class _SalesCashRegisterPickerState
           icon: const Icon(Icons.refresh, size: 18),
           label: const Text('Actualizar'),
         ),
-        // El cajero no crea cajas ni da permisos (la base tampoco lo deja).
-        if (canSeeAll)
+        // Sin el permiso no se crean cajas ni se dan permisos (la base
+        // tampoco lo deja).
+        if (canManageCajas) ...[
           FilledButton.icon(
             onPressed: _createCaja,
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Nueva caja'),
           ),
+          OutlinedButton.icon(
+            onPressed: () => assignCashRegisterWithDialog(context),
+            icon: const Icon(Icons.manage_accounts_outlined, size: 18),
+            label: const Text('Asignar caja'),
+          ),
+        ],
       ],
       child: cajasAsync.when(
         data: (cajas) {
           if (cajas.isEmpty) {
             return _EmptyState(
-              onCreate: canSeeAll ? _createCaja : null,
+              onCreate: canManageCajas ? _createCaja : null,
+              seesAllCajas: canSeeAll,
             );
           }
           // Mapa: cash_register_id → sessionId abierto del usuario actual.
@@ -157,7 +173,7 @@ class _SalesCashRegisterPickerState
             mySessionsByRegister: mySessionsByRegister,
             onPick: (caja, existingSession) =>
                 enterOrOpenCaja(context, ref, caja, existingSession),
-            onEditUsers: canSeeAll
+            onEditUsers: canManageCajas
                 ? (caja) => editCashRegisterUsersWithDialog(context, caja)
                 : null,
           );
@@ -181,10 +197,14 @@ class _SalesCashRegisterPickerState
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onCreate});
+  const _EmptyState({required this.onCreate, required this.seesAllCajas});
 
-  /// Null para el cajero: no puede crear cajas.
+  /// Null sin el permiso "Crear y asignar cajas".
   final VoidCallback? onCreate;
+
+  /// Admin/supervisor ven todas las cajas: lista vacía = la sucursal no tiene.
+  /// Los demás solo ven las suyas: vacía = no tiene ninguna asignada.
+  final bool seesAllCajas;
 
   @override
   Widget build(BuildContext context) {
@@ -197,10 +217,16 @@ class _EmptyState extends StatelessWidget {
               size: 56, color: Color(0xFF94A3B8)),
           const SizedBox(height: AppTokens.s12),
           Text(
-            canManage
-                ? 'Todavía no hay cajas en esta sucursal. Crea la primera '
-                    'para empezar a vender.'
-                : 'No tienes cajas asignadas. Pídele al administrador que te asigne una.',
+            switch ((seesAllCajas, canManage)) {
+              (true, true) => 'Todavía no hay cajas en esta sucursal. Crea la '
+                  'primera para empezar a vender.',
+              (true, false) => 'Todavía no hay cajas en esta sucursal. Pídele '
+                  'al administrador que cree una.',
+              (false, true) => 'No tienes cajas asignadas. Crea una o '
+                  'asígnate una con "Asignar caja".',
+              (false, false) => 'No tienes cajas asignadas. Pídele al '
+                  'administrador que te asigne una.',
+            },
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 15,

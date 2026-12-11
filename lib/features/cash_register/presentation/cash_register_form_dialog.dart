@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../shared/widgets/app_snackbar.dart';
+import '../../../shared/widgets/role_gate.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../../sales/data/sales_repository.dart';
 import '../../users/data/users_repository.dart';
 import '../../users/presentation/users_providers.dart';
 import '../data/cash_register_repository.dart';
@@ -113,10 +115,14 @@ class _CashRegisterFormDialogState extends State<CashRegisterFormDialog> {
                               value: _selected.contains(user.id),
                               contentPadding: EdgeInsets.zero,
                               title: Text(user.fullName),
-                              subtitle: Text(
-                                user.email ?? user.role,
-                                style: const TextStyle(fontSize: 11),
-                              ),
+                              // Sin correo ni rol (lista de un cajero con el
+                              // permiso): solo el nombre.
+                              subtitle: (user.email ?? user.role).isEmpty
+                                  ? null
+                                  : Text(
+                                      user.email ?? user.role,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
                               onChanged: (on) => setState(() {
                                 if (on == true) {
                                   _selected.add(user.id);
@@ -148,9 +154,31 @@ class _CashRegisterFormDialogState extends State<CashRegisterFormDialog> {
 
 /// Usuarios para marcar permisos. Si no cargan, la lista sale vacía y la
 /// caja se puede crear igual (los permisos se dan después).
+///
+/// Admin y supervisor leen los perfiles (con correo). Un cajero con el
+/// permiso "Crear y asignar cajas" no puede (RLS de `profiles`): para él salen
+/// los empleados activos de la sucursal de `branch_sellers()` (migración 118),
+/// solo con su nombre.
 Future<List<UserEntity>> _loadUsers(ProviderContainer container) async {
+  final access = container.read(roleAccessProvider);
   try {
-    return await container.read(usersListProvider.future);
+    if (access.isAdmin || access.isSupervisor) {
+      return await container.read(usersListProvider.future);
+    }
+    final client = container.read(supabaseClientProvider);
+    final sellers = await SalesRepository(client).fetchBranchSellers();
+    return [
+      for (final seller in sellers)
+        UserEntity(
+          id: seller.id,
+          fullName: seller.name,
+          email: null,
+          phone: null,
+          role: '',
+          isActive: true,
+          branches: const [],
+        ),
+    ];
   } catch (_) {
     return const [];
   }
@@ -239,4 +267,55 @@ Future<bool> editCashRegisterUsersWithDialog(
   } finally {
     _invalidateCajas(container);
   }
+}
+
+/// "Asignar caja": elegir una caja de la sucursal y, en el mismo cuadro de
+/// permisos de siempre, quién puede usarla. Sirve aunque quien asigna no esté
+/// en ninguna caja (sus tarjetas no le salen en Ventas). true si se guardó.
+Future<bool> assignCashRegisterWithDialog(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final List<CashRegisterEntity> cajas;
+  try {
+    cajas = await container.read(cashRegistersProvider.future);
+  } catch (error) {
+    if (context.mounted) {
+      AppSnackBar.error(context, 'No se pudieron cargar las cajas', error);
+    }
+    return false;
+  }
+  if (!context.mounted) return false;
+  if (cajas.isEmpty) {
+    AppSnackBar.info(context, 'No hay cajas en esta sucursal. Crea una con "Nueva caja".');
+    return false;
+  }
+
+  final caja = await showDialog<CashRegisterEntity>(
+    context: context,
+    builder: (dialogContext) => SimpleDialog(
+      title: const Text('Asignar caja'),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(
+            'Elige la caja y después quién puede usarla.',
+            style: TextStyle(color: AppTokens.mutedForeground),
+          ),
+        ),
+        for (final caja in cajas)
+          ListTile(
+            leading: const Icon(Icons.point_of_sale_outlined),
+            title: Text(caja.name),
+            subtitle: Text(
+              caja.assignedUserIds.isEmpty
+                  ? 'Sin usuarios asignados'
+                  : '${caja.assignedUserIds.length} usuario(s)',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(dialogContext).pop(caja),
+          ),
+      ],
+    ),
+  );
+  if (caja == null || !context.mounted) return false;
+  return editCashRegisterUsersWithDialog(context, caja);
 }

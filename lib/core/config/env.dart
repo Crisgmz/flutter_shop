@@ -33,5 +33,11 @@ class Env {
   // elige al compilar (--dart-define=APP_NAME=Shop+); sin definir → el de
   // siempre. web/index.html y manifest.json los cambia el Dockerfile.
   static const _rawAppName = String.fromEnvironment('APP_NAME');
-  static const appName = _rawAppName != '' ? _rawAppName : 'Busi Pos Web';
+  static const _busiPosAppName = 'Busi Pos Web';
+  static const appName = _rawAppName != '' ? _rawAppName : _busiPosAppName;
+
+  /// Solo Busi Pos (app.busiposweb.com), no las instancias Shop+: si la
+  /// empresa tiene una sola sucursal activa, la compañía y la sucursal llevan
+  /// el mismo nombre y cambiar uno cambia el otro.
+  static const syncsCompanyAndBranchName = appName == _busiPosAppName;
 }

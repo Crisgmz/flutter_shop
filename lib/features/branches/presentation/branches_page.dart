@@ -9,6 +9,8 @@ import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../../settings/presentation/app_settings_providers.dart';
+import '../../settings/presentation/settings_providers.dart';
 import '../../shell/presentation/shell_providers.dart';
 import '../data/branches_repository.dart';
 import 'branches_providers.dart';
@@ -444,10 +446,29 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
     await _saveBranch(input, success: 'Sucursal actualizada');
   }
 
+  /// Busi Pos con una sola sucursal: la compañía toma el nombre de la
+  /// sucursal. Si falla, la sucursal ya quedó guardada.
+  Future<void> _companyFollowsBranch(String branchId, String name) async {
+    try {
+      final renamed = await ref
+          .read(companyBranchNameSyncProvider)
+          .companyFollowsBranch(branchId: branchId, branchName: name);
+      if (renamed) ref.invalidate(appSettingsProvider);
+    } catch (error) {
+      if (!mounted) return;
+      AppSnackBar.error(
+        context,
+        'Se guardó la sucursal, pero no el nombre de la compañía',
+        error,
+      );
+    }
+  }
+
   Future<void> _saveBranch(BranchInput input, {required String success}) async {
     try {
       final repository = ref.read(branchesRepositoryProvider);
       final id = await repository.saveBranch(input);
+      if (input.id != null) await _companyFollowsBranch(id, input.name);
       if (!mounted) return;
       ref.read(selectedBranchIdProvider.notifier).state = id;
       ref.invalidate(branchesListProvider);

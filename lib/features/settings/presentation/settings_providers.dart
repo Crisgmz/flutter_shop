@@ -4,11 +4,16 @@ import '../../auth/presentation/auth_providers.dart';
 import '../data/ecf_onboarding_models.dart';
 import '../data/ecf_onboarding_repository.dart';
 import '../data/ecf_request_repository.dart';
+import '../data/company_branch_name_sync.dart';
 import '../data/settings_repository.dart';
 
 final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
   final client = ref.watch(supabaseClientProvider);
   return SettingsRepository(client);
+});
+
+final companyBranchNameSyncProvider = Provider<CompanyBranchNameSync>((ref) {
+  return CompanyBranchNameSync(ref.watch(supabaseClientProvider));
 });
 
 final settingsDataProvider = FutureProvider<SettingsData>((ref) async {

@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/config/env.dart';
+
 class AuthRepository {
   AuthRepository(this._client);
 
@@ -46,14 +48,7 @@ class AuthRepository {
     }
 
     try {
-      await _client.rpc(
-        'bootstrap_new_company',
-        params: {
-          'p_company_name': companyName,
-          'p_full_name': fullName,
-          'p_phone': phone,
-        },
-      );
+      await _bootstrap(companyName, fullName, phone);
     } catch (e) {
       // Si el bootstrap falla, dejamos al usuario logueado pero sin company.
       // El router lo va a mandar a /onboarding cuando detecte que falta el
@@ -71,15 +66,59 @@ class AuthRepository {
     String? fullName,
     String? phone,
   }) async {
-    await _client.rpc(
-      'bootstrap_new_company',
-      params: {
-        'p_company_name': companyName,
-        'p_full_name': fullName,
-        'p_phone': phone,
-      },
-    );
+    await _bootstrap(companyName, fullName, phone);
   }
+
+  Future<void> _bootstrap(
+    String companyName,
+    String? fullName,
+    String? phone,
+  ) async {
+    final result = await _client.rpc(
+      'bootstrap_new_company',
+      params: _bootstrapParams(companyName, fullName, phone),
+    );
+    await _applyNewCompanySettings(result);
+  }
+
+  /// Interruptores de Configuración con los que nace una cuenta nueva en esta
+  /// app. Van aparte porque cambiar el default de la columna también cambiaría
+  /// las cuentas nuevas de shop-plus (misma base).
+  static const newCompanySettings = <String, Object>{
+    // "Trabajar con IMEI / números de serie" (pedido del dueño, 11 dic 2026).
+    'inv_imei_mode': true,
+  };
+
+  /// La cuenta ya quedó creada: si esto falla no se tumba el registro, el
+  /// dueño lo puede prender en Configuración.
+  Future<void> _applyNewCompanySettings(Object? bootstrapResult) async {
+    final id = bootstrapResult is Map
+        ? bootstrapResult['app_settings_id']
+        : null;
+    if (id == null) return;
+    try {
+      await _client
+          .from('app_settings')
+          .update({
+            ...newCompanySettings,
+            'updated_by': _client.auth.currentUser?.id,
+          })
+          .eq('id', id);
+    } catch (_) {}
+  }
+
+  /// En Busi Pos la sucursal nace con el nombre de la compañía; en Shop+,
+  /// "Sucursal principal" (el default de la función).
+  static Map<String, dynamic> _bootstrapParams(
+    String companyName,
+    String? fullName,
+    String? phone,
+  ) => {
+    'p_company_name': companyName,
+    if (Env.syncsCompanyAndBranchName) 'p_branch_name': companyName,
+    'p_full_name': fullName,
+    'p_phone': phone,
+  };
 
   /// Manda el correo de "Olvidé mi contraseña". La plantilla del servidor
   /// (`web/correo/recuperar-clave.html`) arma el enlace con [redirectTo]
