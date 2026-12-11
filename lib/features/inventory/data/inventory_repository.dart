@@ -555,6 +555,8 @@ class InventoryRepository {
             'price_tier_9, price_tier_10, imeis, imei_on_purchase',
           )
           .eq('branch_id', branchId)
+          // Los archivados ("eliminados" con historial) no se listan.
+          .isFilter('archived_at', null)
           .order('name')
           .range(from, from + pageSize - 1);
       if (page.isEmpty) break;
@@ -871,6 +873,9 @@ class InventoryRepository {
           .from('products')
           .select('id, name, sku, barcode, stock')
           .eq('branch_id', branchId)
+          // Un archivado ya no es "el mismo producto": su código quedó libre
+          // y la fila del archivo crea uno nuevo en vez de revivirlo.
+          .isFilter('archived_at', null)
           .order('id')
           .range(from, from + pageSize - 1);
       if (page.isEmpty) break;
@@ -954,20 +959,37 @@ class InventoryRepository {
         .eq('branch_id', branchId);
   }
 
-  /// Borra el producto físicamente. Si tiene ventas/compras vinculadas la
-  /// DB lo bloquea con FK violation (código 23503). El caller decide si
-  /// hacer fallback a soft-delete.
-  Future<void> deleteProduct(String productId) async {
+  /// "Elimina" el producto. Si nunca se usó, se borra de verdad. Si tiene
+  /// ventas, compras, cotizaciones, devoluciones o movimientos, la base no
+  /// deja borrarlo (FK RESTRICT → 23503) y se ARCHIVA: sale del inventario,
+  /// del POS y de los reportes de stock, pero queda para las facturas y
+  /// reportes viejos, y sus códigos quedan libres (migración 117).
+  Future<ProductRemoval> removeProduct(String productId) async {
     final branchId = await _currentBranchId();
     if (branchId == null) {
       throw Exception('No hay sucursal asignada para este usuario.');
     }
 
+    try {
+      await _client
+          .from('products')
+          .delete()
+          .eq('id', productId)
+          .eq('branch_id', branchId);
+      return ProductRemoval.deleted;
+    } on PostgrestException catch (e) {
+      if (e.code != '23503') rethrow;
+    }
+
     await _client
         .from('products')
-        .delete()
+        .update({
+          'archived_at': DateTime.now().toUtc().toIso8601String(),
+          'is_active': false,
+        })
         .eq('id', productId)
         .eq('branch_id', branchId);
+    return ProductRemoval.archived;
   }
 
   /// Historial unificado de movimientos de un producto:
@@ -1282,6 +1304,15 @@ class InventoryRepository {
     final value = result.toString();
     return value.isEmpty ? null : value;
   }
+}
+
+/// Qué pasó al "eliminar" un producto ([InventoryRepository.removeProduct]).
+enum ProductRemoval {
+  /// Nunca se usó: se borró de la base.
+  deleted,
+
+  /// Tenía historial: quedó archivado (fuera del inventario y del POS).
+  archived,
 }
 
 enum ProductMovementKind {

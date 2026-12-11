@@ -6,7 +6,9 @@ import '../../../shared/responsive/responsive_layout.dart';
 import '../../../shared/widgets/app_snackbar.dart';
 import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/role_gate.dart';
+import '../../auth/presentation/auth_providers.dart';
 import '../../cash_register/data/cash_register_repository.dart';
+import '../../cash_register/presentation/cash_register_form_dialog.dart';
 import '../../cash_register/presentation/cash_register_providers.dart';
 import 'sales_page.dart';
 
@@ -49,6 +51,22 @@ class _SalesCashRegisterPickerState
   /// dialog en bucle cuando el cajero cancela y el widget hace rebuild.
   bool _autoTriggered = false;
 
+  /// Cuenta nueva sin cajas: el cuadro de "Nueva caja" se abre solo, una vez.
+  bool _createPrompted = false;
+
+  /// Admin/supervisor: crea la caja con sus permisos ahí mismo. Si quien la
+  /// creó quedó con permiso, sigue directo a abrirla para vender.
+  Future<void> _createCaja() async {
+    final caja = await createCashRegisterWithDialog(context);
+    if (caja == null || !mounted) return;
+    final me = ref.read(supabaseClientProvider).auth.currentUser?.id;
+    if (me != null && caja.assignedUserIds.contains(me)) {
+      await enterOrOpenCaja(context, ref, caja, null);
+    } else {
+      AppSnackBar.success(context, 'Caja "${caja.name}" creada');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final role = ref.watch(roleAccessProvider);
@@ -89,6 +107,13 @@ class _SalesCashRegisterPickerState
       });
     }
 
+    if (canSeeAll && !_createPrompted && cajas != null && cajas.isEmpty) {
+      _createPrompted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _createCaja();
+      });
+    }
+
     return ModulePage(
       title: 'Ventas',
       description: canSeeAll
@@ -106,11 +131,20 @@ class _SalesCashRegisterPickerState
           icon: const Icon(Icons.refresh, size: 18),
           label: const Text('Actualizar'),
         ),
+        // El cajero no crea cajas ni da permisos (la base tampoco lo deja).
+        if (canSeeAll)
+          FilledButton.icon(
+            onPressed: _createCaja,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Nueva caja'),
+          ),
       ],
       child: cajasAsync.when(
         data: (cajas) {
           if (cajas.isEmpty) {
-            return _EmptyState(canManage: canSeeAll);
+            return _EmptyState(
+              onCreate: canSeeAll ? _createCaja : null,
+            );
           }
           // Mapa: cash_register_id → sessionId abierto del usuario actual.
           // Si la caja está aquí, el tap entra directo al POS (sin reabrir).
@@ -123,6 +157,9 @@ class _SalesCashRegisterPickerState
             mySessionsByRegister: mySessionsByRegister,
             onPick: (caja, existingSession) =>
                 enterOrOpenCaja(context, ref, caja, existingSession),
+            onEditUsers: canSeeAll
+                ? (caja) => editCashRegisterUsersWithDialog(context, caja)
+                : null,
           );
         },
         loading: () => const Padding(
@@ -144,12 +181,14 @@ class _SalesCashRegisterPickerState
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.canManage});
+  const _EmptyState({required this.onCreate});
 
-  final bool canManage;
+  /// Null para el cajero: no puede crear cajas.
+  final VoidCallback? onCreate;
 
   @override
   Widget build(BuildContext context) {
+    final canManage = onCreate != null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
       child: Column(
@@ -159,7 +198,8 @@ class _EmptyState extends StatelessWidget {
           const SizedBox(height: AppTokens.s12),
           Text(
             canManage
-                ? 'Todavía no hay cajas configuradas en esta sucursal.'
+                ? 'Todavía no hay cajas en esta sucursal. Crea la primera '
+                    'para empezar a vender.'
                 : 'No tienes cajas asignadas. Pídele al administrador que te asigne una.',
             textAlign: TextAlign.center,
             style: const TextStyle(
@@ -169,10 +209,10 @@ class _EmptyState extends StatelessWidget {
           ),
           if (canManage) ...[
             const SizedBox(height: AppTokens.s16),
-            const Text(
-              'Configura las cajas y sus cajeros en /configuración.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+            FilledButton.icon(
+              onPressed: onCreate,
+              icon: const Icon(Icons.add),
+              label: const Text('Crear caja'),
             ),
           ],
         ],
@@ -227,9 +267,13 @@ class _CashRegisterGrid extends StatelessWidget {
     required this.cajas,
     required this.mySessionsByRegister,
     required this.onPick,
+    this.onEditUsers,
   });
 
   final List<CashRegisterEntity> cajas;
+
+  /// Admin/supervisor: botón de permisos en cada caja. Null para el cajero.
+  final void Function(CashRegisterEntity caja)? onEditUsers;
 
   /// Mapa cash_register_id → sesión abierta del usuario actual en esa
   /// caja. Si la caja está en este mapa, el tap entra directo al POS
@@ -269,6 +313,8 @@ class _CashRegisterGrid extends StatelessWidget {
               caja: caja,
               hasOpenSession: existingSession != null,
               onTap: () => onPick(caja, existingSession),
+              onEditUsers:
+                  onEditUsers == null ? null : () => onEditUsers!(caja),
             );
           },
         );
@@ -282,11 +328,13 @@ class _CashRegisterCard extends StatelessWidget {
     required this.caja,
     required this.onTap,
     required this.hasOpenSession,
+    this.onEditUsers,
   });
 
   final CashRegisterEntity caja;
   final VoidCallback onTap;
   final bool hasOpenSession;
+  final VoidCallback? onEditUsers;
 
   @override
   Widget build(BuildContext context) {
@@ -373,6 +421,15 @@ class _CashRegisterCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onEditUsers != null)
+                IconButton(
+                  tooltip: 'Permisos de la caja',
+                  onPressed: onEditUsers,
+                  icon: const Icon(
+                    Icons.manage_accounts_outlined,
+                    color: AppTokens.mutedForeground,
+                  ),
+                ),
               const Icon(Icons.arrow_forward_ios,
                   size: 14, color: Color(0xFF94A3B8)),
             ],

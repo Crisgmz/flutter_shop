@@ -69,6 +69,14 @@ pw.Widget _oneLine(
   );
 }
 
+/// Factor de letra del ticket térmico según "Tamaño del texto del recibo"
+/// (`app_settings.receipt_text_size`). Pequeño es el tamaño de siempre.
+double thermalTextScale(String size) => switch (size) {
+  'normal' => 1.12,
+  'large' => 1.25,
+  _ => 1.0,
+};
+
 /// Piso de tamaño de letra para la descripción de un ítem. Por debajo de esto
 /// el nombre del producto deja de leerse en papel.
 const double _kMinItemFontSize = 6.5;
@@ -289,14 +297,17 @@ class PdfReceiptBuilder {
     Uint8List? logoBytes,
   ) {
     final mutedColor = PdfColors.grey700;
-    final base = const pw.TextStyle(fontSize: 8.5);
-    final muted = pw.TextStyle(fontSize: 8.5, color: mutedColor);
+    // "Tamaño del texto del recibo": pequeño es el de siempre.
+    final scale = thermalTextScale(data.receiptTextSize);
+    final baseSize = 8.5 * scale;
+    final base = pw.TextStyle(fontSize: baseSize);
+    final muted = pw.TextStyle(fontSize: baseSize, color: mutedColor);
     final bold = pw.TextStyle(
-      fontSize: 8.5,
+      fontSize: baseSize,
       fontWeight: pw.FontWeight.bold,
     );
     final big = pw.TextStyle(
-      fontSize: 11,
+      fontSize: 11 * scale,
       fontWeight: pw.FontWeight.bold,
     );
 
@@ -430,7 +441,9 @@ class PdfReceiptBuilder {
 
         // ── 6) Tabla de items ─────────────────────────────────────────────
         _thermalDashedDivider(),
-        _thermalItemsTable(data, base: base, bold: bold, muted: muted),
+        // Una pieza por artículo: en una factura descomunal el `MultiPage`
+        // puede cortar entre artículos.
+        ..._thermalItems(data, base: base, bold: bold, scale: scale),
 
         // ── 7) Totales alineados a la derecha ─────────────────────────────
         _thermalDashedDivider(),
@@ -456,7 +469,7 @@ class PdfReceiptBuilder {
               data.footerMessage!,
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(
-                fontSize: 8.5,
+                fontSize: baseSize,
                 fontStyle: pw.FontStyle.italic,
                 color: mutedColor,
               ),
@@ -575,57 +588,174 @@ class PdfReceiptBuilder {
     );
   }
 
-  pw.Widget _thermalItemsTable(
+  /// Columnas de la tabla de artículos en letra pequeña. Cada artículo es su
+  /// propia tabla con estas medidas, así que quedan alineadas de arriba abajo
+  /// y debajo de cada uno caben renglones a todo lo ancho.
+  static const _thermalColumns = <int, pw.TableColumnWidth>{
+    0: pw.FlexColumnWidth(1), // Nombre (toma el espacio restante)
+    1: pw.FixedColumnWidth(42), // Precio (sin moneda)
+    2: pw.FixedColumnWidth(28), // Cant., centrado y con aire
+    3: pw.FixedColumnWidth(48), // Total
+  };
+
+  List<pw.Widget> _thermalItems(
     PrintDocumentData data, {
     required pw.TextStyle base,
     required pw.TextStyle bold,
-    required pw.TextStyle muted,
+    double scale = 1,
   }) {
-    return pw.Table(
-      columnWidths: const {
-        0: pw.FlexColumnWidth(1),   // Nombre (toma el espacio restante)
-        1: pw.FixedColumnWidth(42), // Precio (los montos ya no traen moneda)
-        2: pw.FixedColumnWidth(28), // Cant. — centrado, con aire a los lados
-        3: pw.FixedColumnWidth(48), // Total
-      },
-      children: [
-        // Header
-        pw.TableRow(
-          decoration: const pw.BoxDecoration(
-            border: pw.Border(
-              bottom: pw.BorderSide(color: PdfColors.grey700, width: 0.5),
-            ),
-          ),
-          children: [
-            _thermalCell('Nombre', style: bold),
-            _thermalCell('Precio', style: bold, align: pw.Alignment.centerRight),
-            _thermalCell('Cant.', style: bold, align: pw.Alignment.center),
-            _thermalCell('Total', style: bold, align: pw.Alignment.centerRight),
-          ],
-        ),
-        for (final item in data.items)
+    // Letra más grande que la de siempre: con las columnas fijas el nombre
+    // quedaba en un puñado de letras por renglón. Cada artículo va en dos
+    // renglones, el nombre a todo lo ancho y debajo "cantidad x precio" y el
+    // total.
+    if (scale > 1) {
+      return _thermalStackedItems(data, base: base, bold: bold);
+    }
+    return [
+      pw.Table(
+        columnWidths: _thermalColumns,
+        children: [
           pw.TableRow(
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: PdfColors.grey700, width: 0.5),
+              ),
+            ),
             children: [
-              _thermalItemCell(item, style: base),
+              _thermalCell('Nombre', style: bold),
               _thermalCell(
-                moneyPlain(item.unitPrice),
-                style: base,
+                'Precio',
+                style: bold,
                 align: pw.Alignment.centerRight,
+                fit: true,
               ),
               _thermalCell(
-                _qty(item.quantity),
-                style: base,
+                'Cant.',
+                style: bold,
                 align: pw.Alignment.center,
+                fit: true,
               ),
               _thermalCell(
-                moneyPlain(item.lineTotal),
-                style: base,
+                'Total',
+                style: bold,
                 align: pw.Alignment.centerRight,
+                fit: true,
               ),
             ],
           ),
-      ],
-    );
+        ],
+      ),
+      for (final item in data.items)
+        ..._thermalItemRows(item, style: base, showCode: data.showItemCode),
+    ];
+  }
+
+  /// Un artículo en letra pequeña: la fila de columnas y, debajo, el código y
+  /// los IMEIs a todo lo ancho del ticket. En la columna del nombre no cabían
+  /// y se partían a la mitad ("35678901" / "2345678").
+  List<pw.Widget> _thermalItemRows(
+    PrintDocumentItem item, {
+    required pw.TextStyle style,
+    required bool showCode,
+  }) {
+    final details = _thermalItemDetails(item, style: style, showCode: showCode);
+    // Con detalles, la fila cierra pegada para que queden junto al nombre.
+    final padding = details == null
+        ? _thermalCellPadding
+        : const pw.EdgeInsets.fromLTRB(3, 4, 3, 1);
+    return [
+      pw.Table(
+        columnWidths: _thermalColumns,
+        children: [
+          pw.TableRow(
+            children: [
+              _thermalCell(item.description, style: style, padding: padding),
+              _thermalCell(
+                moneyPlain(item.unitPrice),
+                style: style,
+                align: pw.Alignment.centerRight,
+                fit: true,
+                padding: padding,
+              ),
+              _thermalCell(
+                _qty(item.quantity),
+                style: style,
+                align: pw.Alignment.center,
+                fit: true,
+                padding: padding,
+              ),
+              _thermalCell(
+                moneyPlain(item.lineTotal),
+                style: style,
+                align: pw.Alignment.centerRight,
+                fit: true,
+                padding: padding,
+              ),
+            ],
+          ),
+        ],
+      ),
+      if (details != null)
+        pw.Padding(
+          padding: const pw.EdgeInsets.fromLTRB(3, 0, 3, 4),
+          child: details,
+        ),
+    ];
+  }
+
+  /// Artículos del ticket en dos renglones (letra normal y grande):
+  ///
+  ///     Nombre del artículo
+  ///     Cód: 7501234567890
+  ///       2 x 150.00                 300.00
+  List<pw.Widget> _thermalStackedItems(
+    PrintDocumentData data, {
+    required pw.TextStyle base,
+    required pw.TextStyle bold,
+  }) {
+    return [
+      pw.Container(
+        padding: const pw.EdgeInsets.only(bottom: 2),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(color: PdfColors.grey700, width: 0.5),
+          ),
+        ),
+        child: pw.Row(
+          children: [
+            pw.Expanded(child: pw.Text('Artículo', style: bold)),
+            pw.Text('Total', style: bold),
+          ],
+        ),
+      ),
+      for (final item in data.items)
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 4),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.Text(item.description, style: base),
+              ?_thermalItemDetails(
+                item,
+                style: base,
+                showCode: data.showItemCode,
+              ),
+              pw.Row(
+                children: [
+                  pw.Expanded(
+                    child: pw.Text(
+                      '  ${_qty(item.quantity)} x '
+                      '${moneyPlain(item.unitPrice)}',
+                      style: base,
+                    ),
+                  ),
+                  pw.Text(moneyPlain(item.lineTotal), style: base),
+                ],
+              ),
+            ],
+          ),
+        ),
+    ];
   }
 
   /// Bloque de IMEIs: la etiqueta a la izquierda y un código por renglón,
@@ -658,42 +788,54 @@ class PdfReceiptBuilder {
     );
   }
 
-  /// Celda de nombre del ticket: el artículo y, debajo, sus IMEIs.
-  pw.Widget _thermalItemCell(
+  /// Código ("Mostrar id del artículo") e IMEIs de un artículo del ticket,
+  /// un poco más chicos que el nombre. Null si no tiene ninguno.
+  pw.Widget? _thermalItemDetails(
     PrintDocumentItem item, {
     required pw.TextStyle style,
+    required bool showCode,
   }) {
-    if (item.imeis.isEmpty) {
-      return _thermalCell(item.description, style: style);
-    }
-    return pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 3),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Text(item.description, style: style),
+    final code = showCode && _hasText(item.sku) ? item.sku!.trim() : null;
+    if (code == null && item.imeis.isEmpty) return null;
+    final detailSize = (style.fontSize ?? 9) - 0.5;
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        if (code != null)
+          pw.Text('Cód: $code', style: pw.TextStyle(fontSize: detailSize)),
+        if (item.imeis.isNotEmpty)
           _imeiBlock(
             item.imeis,
-            fontSize: (style.fontSize ?? 9) - 0.5,
+            fontSize: detailSize,
             color: PdfColors.black,
           ),
-        ],
-      ),
+      ],
     );
   }
 
+  // Padding interno mayor: separa visualmente columnas (antes 1pt hacía que
+  // "2" tocara "RD$ 1,100.00").
+  static const _thermalCellPadding = pw.EdgeInsets.symmetric(
+    vertical: 4,
+    horizontal: 3,
+  );
+
+  /// Celda de la tabla del ticket. Con [fit] el texto va en un solo renglón
+  /// y se achica si no cabe: un monto no se parte ("32,500.0" / "0").
   pw.Widget _thermalCell(
     String text, {
     required pw.TextStyle style,
     pw.Alignment align = pw.Alignment.centerLeft,
+    bool fit = false,
+    pw.EdgeInsets padding = _thermalCellPadding,
   }) {
     return pw.Padding(
-      // Padding interno mayor: separa visualmente columnas (antes 1pt
-      // hacía que "2" tocara "RD$ 1,100.00").
-      padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 3),
+      padding: padding,
       child: pw.Align(
         alignment: align,
-        child: pw.Text(text, style: style),
+        child: fit
+            ? _oneLine(text, style: style, align: align)
+            : pw.Text(text, style: style),
       ),
     );
   }
@@ -988,6 +1130,9 @@ class PdfReceiptBuilder {
               row('Fecha:', formatDate(data.issuedAt)),
               if (_hasText(data.paymentTermsLabel))
                 row('Forma de pago:', data.paymentTermsLabel!),
+              // Quien hizo la venta (el ticket lo trae como "Empleado:").
+              if (_hasText(data.cashierName))
+                row('Vendedor:', data.cashierName!),
               if (_hasText(data.referenceNumber)) row('', data.referenceNumber!),
             ],
           ),
@@ -1108,6 +1253,14 @@ class PdfReceiptBuilder {
               maxLines: size > _kMinItemFontSize ? 1 : 2,
               softWrap: size <= _kMinItemFontSize,
             ),
+            if (data.showItemCode && _hasText(it.sku))
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(top: 1),
+                child: pw.Text(
+                  'Cód: ${it.sku!.trim()}',
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
+              ),
             // Texto extra pegado al nombre: comprobantes viejos, de cuando el
             // IMEI viajaba dentro de la descripción.
             for (final detail in it.descriptionDetails)

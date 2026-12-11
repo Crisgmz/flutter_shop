@@ -5,9 +5,11 @@ import 'package:printing/printing.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../shared/formatters/formatters.dart';
 import '../../../shared/widgets/role_gate.dart';
+import '../../settings/presentation/app_settings_providers.dart';
 import '../../shell/presentation/shell_providers.dart';
 import '../data/cash_closure_pdf_builder.dart';
 import '../data/cash_register_repository.dart';
+import 'cash_closure_email.dart';
 import 'cash_register_providers.dart';
 
 class CashClosureDetailDialog extends ConsumerStatefulWidget {
@@ -54,6 +56,35 @@ class _CashClosureDetailDialogState
         includeReconciliation: canSeeReconciliation,
       ),
     );
+  }
+
+  bool _sendingEmail = false;
+
+  /// Reenvía el cierre a los correos de Configuración (el mismo envío que se
+  /// hace solo al cerrar la caja).
+  Future<void> _email() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _sendingEmail = true);
+    try {
+      final sentTo = await sendClosureByEmail(
+        repository: ref.read(cashRegisterRepositoryProvider),
+        session: widget.session,
+        branchName: ref.read(shellCurrentBranchNameProvider).valueOrNull,
+      );
+      messenger.showSnackBar(
+        SnackBar(content: Text('Cierre enviado por correo a ${sentTo.join(', ')}.')),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'No se pudo enviar por correo: ${closureEmailError(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sendingEmail = false);
+    }
   }
 
   /// Reimprime el comprobante de EFECTIVO CONTADO de un cierre viejo, con el
@@ -111,6 +142,11 @@ class _CashClosureDetailDialogState
               );
             }
             final report = snapshot.data!;
+            final closureEmails = ref
+                    .watch(appSettingsProvider)
+                    .valueOrNull
+                    ?.cashClosureEmails ??
+                const <String>[];
             return _DialogBody(
               session: widget.session,
               report: report,
@@ -122,6 +158,11 @@ class _CashClosureDetailDialogState
                   : _printCashCount,
               onPrint58: () => _print(58, report),
               onPrint80: () => _print(80, report),
+              // Solo cerradas y con correos en Configuración.
+              onEmail: widget.session.isOpen || closureEmails.isEmpty
+                  ? null
+                  : _email,
+              sendingEmail: _sendingEmail,
             );
           },
         ),
@@ -138,6 +179,8 @@ class _DialogBody extends StatelessWidget {
     required this.onPrintCashCount,
     required this.onPrint58,
     required this.onPrint80,
+    required this.onEmail,
+    required this.sendingEmail,
   });
 
   /// Si es false se oculta el cuadre (esperado, diferencia, totales por
@@ -152,6 +195,11 @@ class _DialogBody extends StatelessWidget {
 
   final VoidCallback onPrint58;
   final VoidCallback onPrint80;
+
+  /// Manda el cierre por correo. Null con la caja abierta o sin correos
+  /// configurados.
+  final VoidCallback? onEmail;
+  final bool sendingEmail;
 
   @override
   Widget build(BuildContext context) {
@@ -183,8 +231,11 @@ class _DialogBody extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'Sesión ${session.id.substring(0, 8).toUpperCase()} · '
-                      '${session.isOpen ? "Abierta" : "Cerrada"}',
+                      [
+                        ?report.registerName,
+                        'Sesión ${session.id.substring(0, 8).toUpperCase()}',
+                        session.isOpen ? 'Abierta' : 'Cerrada',
+                      ].join(' · '),
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTokens.mutedForeground,
@@ -270,6 +321,71 @@ class _DialogBody extends StatelessWidget {
                     _kv('  Ingreso efectivo', money(c.cashIncome)),
                   ],
                 ],
+                // Mismo detalle que el papel: cada venta con su hora y forma
+                // de pago, el resumen por método y el total.
+                if (showReconciliation && metrics.sales.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _section(
+                    'Detalle de ventas (${metrics.sales.length})',
+                  ),
+                  for (final sale in metrics.sales)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 72,
+                            child: Text(
+                              sale.soldAt == null
+                                  ? ''
+                                  : formatTime(sale.soldAt),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppTokens.mutedForeground,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              sale.saleNumber,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              sale.methodLabel,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppTokens.mutedForeground,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            money(sale.total),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  _section('Resumen por método de pago'),
+                  for (final entry
+                      in salesTotalsByMethod(metrics.sales).entries)
+                    _kv(paymentMethodLabel(entry.key), money(entry.value)),
+                  const Divider(height: 16),
+                  _kv(
+                    'Total del día',
+                    money(
+                      metrics.sales.fold<double>(0, (s, v) => s + v.total),
+                    ),
+                    bold: true,
+                  ),
+                ],
                 if (showReconciliation && report.movements.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _section('Movimientos manuales'),
@@ -337,6 +453,20 @@ class _DialogBody extends StatelessWidget {
                   label: const Text('Desglose de efectivo'),
                 ),
                 const Spacer(),
+              ],
+              if (onEmail != null) ...[
+                IconButton.outlined(
+                  tooltip: 'Enviar por correo',
+                  onPressed: sendingEmail ? null : onEmail,
+                  icon: sendingEmail
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.email_outlined, size: 18),
+                ),
+                const SizedBox(width: 8),
               ],
               OutlinedButton.icon(
                 onPressed: onPrint58,

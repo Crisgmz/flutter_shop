@@ -31,6 +31,7 @@ class SaleDraft {
     this.heldSaleId,
     this.returnOriginalSaleId,
     this.returnOriginalSaleNumber,
+    this.sellerId,
   });
 
   final List<SaleCartItem> items;
@@ -54,6 +55,9 @@ class SaleDraft {
   /// (devuelve su stock reservado) antes de registrar la venta real, para no
   /// duplicar la cuenta ni el stock. Null en una venta nueva normal.
   final String? heldSaleId;
+
+  /// Vendedor elegido a mano en el POS. Null = el de "Vendedor por defecto".
+  final String? sellerId;
 
   bool get isEmpty => items.isEmpty;
 }
@@ -90,7 +94,8 @@ void saveSaleDraftToStore(SaleDraft draft) {
       draft.clientId == null &&
       draft.paymentMethod == null &&
       draft.heldSaleId == null &&
-      draft.returnOriginalSaleId == null) {
+      draft.returnOriginalSaleId == null &&
+      draft.sellerId == null) {
     kvRemove(_saleDraftKey);
   } else {
     kvWrite(_saleDraftKey, _encodeSaleDraft(draft));
@@ -108,6 +113,7 @@ String _encodeSaleDraft(SaleDraft d) => jsonEncode({
       'heldSaleId': d.heldSaleId,
       'returnOriginalSaleId': d.returnOriginalSaleId,
       'returnOriginalSaleNumber': d.returnOriginalSaleNumber,
+      'sellerId': d.sellerId,
       'items': [
         for (final it in d.items)
           {
@@ -153,6 +159,7 @@ SaleDraft? _decodeSaleDraft(String? raw) {
       heldSaleId: map['heldSaleId']?.toString(),
       returnOriginalSaleId: map['returnOriginalSaleId']?.toString(),
       returnOriginalSaleNumber: map['returnOriginalSaleNumber']?.toString(),
+      sellerId: map['sellerId']?.toString(),
     );
   } catch (_) {
     // JSON corrupto o de una versión vieja del modelo: empezar limpio.

@@ -11,10 +11,18 @@ import '../../../shared/widgets/print_receipt_dialog.dart';
 import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../cash_register/presentation/cash_register_filter_chip.dart';
+import '../../cash_register/presentation/cash_register_providers.dart'
+    show cashRegistersProvider;
 import '../../fiscal_documents/data/fiscal_labels.dart';
+import '../../inventory/data/file_io_helper.dart';
+import '../../reports/export/report_export_service.dart';
+import '../../settings/presentation/app_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart'
     show companyEcfSettingsProvider;
+import '../../shell/presentation/shell_providers.dart'
+    show shellCurrentBranchNameProvider;
 import '../data/sales_history_repository.dart';
+import 'sales_history_export.dart';
 import 'sales_history_providers.dart';
 import 'sales_providers.dart';
 
@@ -60,6 +68,7 @@ class _SalesHistoryPageState extends ConsumerState<SalesHistoryPage> {
       description:
           'Buscar, ver detalle, reimprimir o editar ventas y devoluciones.',
       actions: [
+        const _ExportPdfButton(),
         OutlinedButton.icon(
           onPressed: () {
             ref.invalidate(salesHistoryPageProvider);
@@ -215,49 +224,100 @@ class _SalesHistoryPageState extends ConsumerState<SalesHistoryPage> {
   }
 }
 
-/// Etiqueta de un único método de pago en español.
-String _singleMethodLabel(String method) {
-  switch (method) {
-    case 'cash':
-      return 'Efectivo';
-    case 'card':
-      return 'Tarjeta';
-    case 'transfer':
-      return 'Transferencia';
-    case 'mobile':
-      return 'Pago móvil';
-    case 'other':
-      return 'Otro';
-    case 'credit':
-      return 'Crédito';
-    case 'credit_note':
-      return 'Nota de crédito';
-    // Devolución que se fue completa a pagar la deuda de la venta original.
-    case 'credit_balance':
-      return 'A la deuda';
-    case 'mixed':
-      return 'Mixto';
-    default:
-      return method;
+/// PDF con TODO lo que trae el filtro activo, no solo la página en
+/// pantalla (hasta [SalesHistoryRepository.exportMaxRows] documentos).
+class _ExportPdfButton extends ConsumerStatefulWidget {
+  const _ExportPdfButton();
+
+  @override
+  ConsumerState<_ExportPdfButton> createState() => _ExportPdfButtonState();
+}
+
+class _ExportPdfButtonState extends ConsumerState<_ExportPdfButton> {
+  bool _busy = false;
+
+  Future<void> _export() async {
+    setState(() => _busy = true);
+    try {
+      final filter = ref.read(salesHistoryFilterProvider);
+      final includeProfit = ref.read(canViewProfitProvider);
+      final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
+      final registers = ref.read(cashRegistersProvider).valueOrNull ?? const [];
+      final registerName = registers
+          .where((r) => r.id == filter.cashRegisterId)
+          .map((r) => r.name)
+          .firstOrNull;
+
+      final result = await ref
+          .read(salesHistoryRepositoryProvider)
+          .fetchAll(filter: filter);
+      final bytes = await ReportExportService().renderBytes(
+        data: salesHistoryReport(
+          rows: result.rows,
+          filter: filter,
+          includeProfit: includeProfit,
+          truncated: result.hasMore,
+          cashRegisterName: registerName,
+        ),
+        format: ReportExportFormat.pdf,
+        settings: await ref.read(appSettingsProvider.future),
+        branchName: branchName,
+      );
+      final saved = await FileIoHelper.saveBytes(
+        bytes: bytes,
+        fileName: 'historial_ventas_${_fileStamp(DateTime.now())}.pdf',
+        extension: 'pdf',
+        dialogTitle: 'Guardar historial de ventas',
+      );
+      if (!mounted || !saved) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.hasMore
+                ? 'PDF exportado con los ${qty(result.rows.length)} '
+                    'documentos más recientes.'
+                : 'PDF exportado.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo exportar el PDF: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: _busy ? null : _export,
+      icon: _busy
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+      label: const Text('PDF'),
+    );
   }
 }
+
+String _fileStamp(DateTime d) => '${d.year}'
+    '${d.month.toString().padLeft(2, '0')}'
+    '${d.day.toString().padLeft(2, '0')}';
 
 /// Celda de cobro. Si hubo varios métodos (ej. "cash,transfer"), los muestra
 /// uno debajo del otro. Si no hay pagos pero la venta es a crédito, "Crédito".
 Widget _paymentMethodsCell(String? method, String status) {
-  final raw = method?.trim() ?? '';
-  final labels = raw.isEmpty
-      ? [status == 'credit' ? 'Crédito' : '—']
-      : raw
-          .split(',')
-          .where((m) => m.trim().isNotEmpty)
-          .map((m) => _singleMethodLabel(m.trim()))
-          .toList(growable: false);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      for (final l in labels)
+      for (final l in salesHistoryPaymentLabels(method, status))
         Text(l, style: const TextStyle(fontSize: 13)),
     ],
   );
@@ -423,13 +483,14 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, color) = switch (status) {
-      'completed' => ('Pagada', const Color(0xFF16A34A)),
-      'credit' => ('Crédito', const Color(0xFFF59E0B)),
-      'pending' => ('Pendiente', const Color(0xFF6B7280)),
-      'voided' => ('Anulada', const Color(0xFFEF4444)),
-      'returned' => ('Devolución', AppTokens.destructive),
-      _ => (status, AppTokens.mutedForeground),
+    final label = salesHistoryStatusLabel(status);
+    final color = switch (status) {
+      'completed' => const Color(0xFF16A34A),
+      'credit' => const Color(0xFFF59E0B),
+      'pending' => const Color(0xFF6B7280),
+      'voided' => const Color(0xFFEF4444),
+      'returned' => AppTokens.destructive,
+      _ => AppTokens.mutedForeground,
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -980,7 +1041,7 @@ class _SaleDetailDialog extends ConsumerWidget {
                   if (isReturn && detail.paymentMethod != null)
                     _DetailKv(
                       'Reembolso',
-                      _singleMethodLabel(detail.paymentMethod!),
+                      paymentMethodLabel(detail.paymentMethod!),
                     ),
                   if (detail.sale.notes != null)
                     _DetailKv('Notas', detail.sale.notes!),

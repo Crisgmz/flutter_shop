@@ -3,6 +3,7 @@ import 'dart:io' show HttpClient;
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/services/staff_names.dart';
 import '../../../shared/tax/itbis_mode.dart';
 import '../../fiscal_documents/data/fiscal_documents_repository.dart';
 import '../../printing/data/printing.dart';
@@ -393,6 +394,14 @@ class SaleInvoiceDetails {
   }
 }
 
+/// Empleado que se puede elegir como vendedor en el POS.
+class SaleSeller {
+  const SaleSeller({required this.id, required this.name});
+
+  final String id;
+  final String name;
+}
+
 class SaleCheckoutInput {
   SaleCheckoutInput({
     required this.items,
@@ -410,12 +419,17 @@ class SaleCheckoutInput {
     this.cashSessionId,
     this.holdSaleIdToComplete,
     this.invoiceDetails = const SaleInvoiceDetails(),
+    this.sellerId,
   });
 
   final List<SaleCartItem> items;
   final String receiptType;
   final bool asCredit;
   final String? paymentMethod;
+
+  /// Vendedor elegido en el POS (`sales.seller_id`). Null = no se eligió y la
+  /// venta queda del cajero, como siempre.
+  final String? sellerId;
 
   /// Datos de la factura clásica. Vacíos = no se escribe nada.
   final SaleInvoiceDetails invoiceDetails;
@@ -604,6 +618,25 @@ class SalesRepository {
         .toList(growable: false);
   }
 
+  /// Empleados activos de la sucursal para elegir el vendedor en el POS
+  /// (RPC `branch_sellers`, migración 118). Sin la migración devuelve una
+  /// lista vacía: el selector no ofrece a nadie y la venta queda del cajero.
+  Future<List<SaleSeller>> fetchBranchSellers() async {
+    try {
+      final rows = await _client.rpc('branch_sellers') as List<dynamic>;
+      return [
+        for (final raw in rows)
+          if ((raw as Map)['id'] != null)
+            SaleSeller(
+              id: raw['id'].toString(),
+              name: (raw['full_name'] ?? '').toString().trim(),
+            ),
+      ];
+    } on PostgrestException {
+      return const [];
+    }
+  }
+
   /// Saldo a favor del cliente por notas de crédito (`clients.credit_balance`,
   /// migración 98). Se lee aparte y fresco, no con [fetchClients]: otra caja
   /// pudo haberlo usado, y sin la migración la columna no existe y la lista
@@ -719,13 +752,20 @@ class SalesRepository {
       throw Exception('No se pudo crear la venta.');
     }
 
-    // Antes de preparar el recibo, para que la factura ya los imprima. La
-    // venta quedó registrada: si esto falla se corrige en Editar venta.
-    if (!input.invoiceDetails.isEmpty) {
+    // Proyecto/Concepto y vendedor: la RPC de venta (compartida con
+    // shop-plus) no los recibe, así que se escriben justo después y antes de
+    // preparar el recibo, para que la factura ya los imprima. La venta quedó
+    // registrada: si esto falla se corrige en Editar venta.
+    final extraColumns = <String, dynamic>{
+      if (!input.invoiceDetails.isEmpty)
+        ...input.invoiceDetails.toSalesColumns(),
+      if (_nullIfEmpty(input.sellerId) != null) 'seller_id': input.sellerId,
+    };
+    if (extraColumns.isNotEmpty) {
       try {
-        await updateSaleInvoiceDetails(saleId, input.invoiceDetails);
+        await _client.from('sales').update(extraColumns).eq('id', saleId);
       } catch (e) {
-        debugPrint('No se guardaron Proyecto/Concepto de la venta: $e');
+        debugPrint('No se guardaron Proyecto/Concepto/vendedor de la venta: $e');
       }
     }
 
@@ -957,7 +997,7 @@ class SalesRepository {
           'id, branch_id, sale_number, sale_date, receipt_type, status, ncf, notes, '
           'subtotal, discount_amount, tax_amount, total_amount, paid_amount, balance_due, '
           'change_amount, service_charge_amount, taxable_amount, exempt_amount, '
-          'client_id, cashier_id, cash_session_id, '
+          'client_id, cashier_id, seller_id, cash_session_id, '
           'invoice_project, invoice_location, invoice_concept',
         )
         .eq('id', saleId)
@@ -1042,18 +1082,15 @@ class SalesRepository {
       }
     }
 
-    final cashierId = sale['cashier_id']?.toString();
-    Map<String, dynamic> cashier = const <String, dynamic>{};
-    if (cashierId != null && cashierId.isNotEmpty) {
-      final cashierRows = await _client
-          .from('profiles')
-          .select('full_name')
-          .eq('id', cashierId)
-          .limit(1);
-      if (cashierRows.isNotEmpty) {
-        cashier = Map<String, dynamic>.from(cashierRows.first as Map);
-      }
-    }
+    // Vendedor: el elegido en el POS (`seller_id`) o, si no se eligió, quien
+    // hizo la venta. Por `staff_display_names` y no por `profiles`: un cajero
+    // que reimprime la factura de otro no puede leer ese perfil y el nombre
+    // salía vacío.
+    final cashierName = await fetchStaffName(
+      _client,
+      _nullIfEmpty(sale['seller_id']?.toString()) ??
+          sale['cashier_id']?.toString(),
+    );
 
     final itemRows = await _client
         .from('sale_items')
@@ -1085,10 +1122,13 @@ class SalesRepository {
     final productNotes = <String, String>{};
     final productIsService = <String, bool>{};
     final cardSurchargeIds = <String>{};
+    // Código para "Mostrar id del artículo": `sale_items.sku_snapshot` no se
+    // llena nunca, así que sale del producto (SKU o, si no, código de barras).
+    final productCodes = <String, String>{};
     if (productIds.isNotEmpty) {
       final noteRows = await _client
           .from('products')
-          .select('id, notes, is_service, sku')
+          .select('id, notes, is_service, sku, barcode')
           .inFilter('id', productIds);
       for (final raw in noteRows) {
         final row = Map<String, dynamic>.from(raw as Map);
@@ -1098,6 +1138,9 @@ class SalesRepository {
         if (note != null) productNotes[id] = note;
         productIsService[id] = row['is_service'] == true;
         if (row['sku'] == kCardSurchargeSku) cardSurchargeIds.add(id);
+        final code = _nullIfEmpty(row['sku']?.toString()) ??
+            _nullIfEmpty(row['barcode']?.toString());
+        if (code != null) productCodes[id] = code;
       }
     }
 
@@ -1134,7 +1177,10 @@ class SalesRepository {
           DateTime.now(),
       receiptType: (sale['receipt_type'] ?? '').toString(),
       proformaNumber: proformaNumber,
-      branchName: (branch['name'] ?? 'Sucursal').toString(),
+      branchName: documentBusinessName(
+        companyName: settings['company_name'],
+        branchName: branch['name'],
+      ),
       branchAddress: _firstNonEmpty([
         settings['company_address'],
         branch['address'],
@@ -1153,6 +1199,8 @@ class SalesRepository {
       observation: _firstNonEmpty([settings['invoice_observation']]),
       cashRegisterName: cashRegisterName,
       showBarcode: settings['receipt_hide_barcode'] != true,
+      receiptTextSize: settings['receipt_text_size']?.toString() ?? 'small',
+      showItemCode: settings['receipt_show_item_id'] == true,
       showItbis: settings['invoice_show_itbis'] != false,
       logoOnLeft:
           settings['invoice_logo_position']?.toString().toLowerCase() != 'right',
@@ -1164,7 +1212,7 @@ class SalesRepository {
       clientAddress: client['address']?.toString(),
       clientPhone: client['phone']?.toString(),
       clientEmail: client['email']?.toString(),
-      cashierName: cashier['full_name']?.toString(),
+      cashierName: cashierName,
       ncf: sale['ncf']?.toString(),
       ncfValidUntil: ncfValidUntil,
       ecf: ecfData,
@@ -1200,7 +1248,8 @@ class SalesRepository {
               lineTax: _toDouble(item['line_tax']),
               lineTotal: _toDouble(item['line_total']),
               lineDiscount: _toDouble(item['discount_amount']),
-              sku: item['sku_snapshot']?.toString(),
+              sku: _nullIfEmpty(item['sku_snapshot']?.toString()) ??
+                  productCodes[item['product_id']?.toString()],
               unitLabel: item['unit_name']?.toString(),
               notes: productNotes[item['product_id']?.toString()],
               isService: productIsService[item['product_id']?.toString()],
@@ -1367,6 +1416,7 @@ class SalesRepository {
     String? cashSessionId,
     SaleInvoiceDetails invoiceDetails = const SaleInvoiceDetails(),
     PrintPaperSize paperSize = PrintPaperSize.thermal80mm,
+    String? sellerId,
   }) async {
     final branchId = await _currentBranchId();
     if (branchId == null || items.isEmpty) return null;
@@ -1380,18 +1430,11 @@ class SalesRepository {
     final client = await _loadPrintClient(clientId, branchId);
     final cashRegisterName = await _cashRegisterLabel(cashSessionId);
 
-    String? cashierName;
-    final userId = _client.auth.currentUser?.id;
-    if (userId != null) {
-      final rows = await _client
-          .from('profiles')
-          .select('full_name')
-          .eq('id', userId)
-          .limit(1);
-      if (rows.isNotEmpty) {
-        cashierName = (rows.first as Map)['full_name']?.toString();
-      }
-    }
+    // El vendedor elegido o, si no hay, quien está cobrando.
+    final cashierName = await fetchStaffName(
+      _client,
+      _nullIfEmpty(sellerId) ?? _client.auth.currentUser?.id,
+    );
 
     double sum(double Function(SaleCartItem item) pick) =>
         items.fold<double>(0, (s, item) => s + pick(item));
@@ -1404,7 +1447,10 @@ class SalesRepository {
       isDraftPreview: true,
       saleDate: DateTime.now(),
       receiptType: receiptType,
-      branchName: (branch['name'] ?? 'Sucursal').toString(),
+      branchName: documentBusinessName(
+        companyName: settings['company_name'],
+        branchName: branch['name'],
+      ),
       branchAddress: _firstNonEmpty([
         settings['company_address'],
         branch['address'],
@@ -1423,6 +1469,8 @@ class SalesRepository {
       observation: _firstNonEmpty([settings['invoice_observation']]),
       cashRegisterName: cashRegisterName,
       showBarcode: settings['receipt_hide_barcode'] != true,
+      receiptTextSize: settings['receipt_text_size']?.toString() ?? 'small',
+      showItemCode: settings['receipt_show_item_id'] == true,
       showItbis: settings['invoice_show_itbis'] != false,
       logoOnLeft:
           settings['invoice_logo_position']?.toString().toLowerCase() != 'right',
@@ -1454,7 +1502,8 @@ class SalesRepository {
               lineTax: item.lineTax,
               lineTotal: item.lineTotal,
               lineDiscount: item.lineDiscount,
-              sku: item.product.sku,
+              sku: _nullIfEmpty(item.product.sku) ??
+                  _nullIfEmpty(item.product.barcode),
               unitLabel: item.product.unitName,
               isService: item.product.isService,
               isItbisNorma0707: item.product.isItbisNorma0707,
@@ -1502,18 +1551,8 @@ class SalesRepository {
         await _loadPrintHeader(branchId);
     final client = await _loadPrintClient(ret['client_id']?.toString(), branchId);
 
-    final cashierId = ret['cashier_id']?.toString();
-    String? cashierName;
-    if (cashierId != null && cashierId.isNotEmpty) {
-      final cashierRows = await _client
-          .from('profiles')
-          .select('full_name')
-          .eq('id', cashierId)
-          .limit(1);
-      if (cashierRows.isNotEmpty) {
-        cashierName = (cashierRows.first as Map)['full_name']?.toString();
-      }
-    }
+    final cashierName =
+        await fetchStaffName(_client, ret['cashier_id']?.toString());
 
     // Caja: el nombre real del registro de la sesión en que se devolvió.
     String? cashRegisterName;
@@ -1577,7 +1616,10 @@ class SalesRepository {
           DateTime.tryParse((ret['return_date'] ?? '').toString()) ??
           DateTime.now(),
       receiptType: '',
-      branchName: (branch['name'] ?? 'Sucursal').toString(),
+      branchName: documentBusinessName(
+        companyName: settings['company_name'],
+        branchName: branch['name'],
+      ),
       branchAddress: _firstNonEmpty([
         settings['company_address'],
         branch['address'],
@@ -1594,6 +1636,8 @@ class SalesRepository {
       signatoryTitle: _firstNonEmpty([settings['company_signatory_title']]),
       cashRegisterName: cashRegisterName,
       showBarcode: settings['receipt_hide_barcode'] != true,
+      receiptTextSize: settings['receipt_text_size']?.toString() ?? 'small',
+      showItemCode: settings['receipt_show_item_id'] == true,
       showItbis: settings['invoice_show_itbis'] != false,
       logoOnLeft:
           settings['invoice_logo_position']?.toString().toLowerCase() != 'right',

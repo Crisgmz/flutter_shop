@@ -189,12 +189,27 @@ String paymentMethodLabel(String method) {
       return 'Crédito';
     case 'credit_note':
       return 'Nota de crédito';
+    // Devolución que se fue completa a pagar la deuda de la venta original.
+    case 'credit_balance':
+      return 'A la deuda';
     case 'mixed':
       return 'Mixto';
     default:
       return method;
   }
 }
+
+/// Abreviatura de un método para los pagos mixtos en el papel del cierre:
+/// "Efec + Tar", "Efec + Trans".
+String paymentMethodShortLabel(String method) => switch (method) {
+      'cash' => 'Efec',
+      'card' => 'Tar',
+      'transfer' => 'Trans',
+      'mobile' => 'Móvil',
+      'credit' => 'Créd',
+      'credit_note' => 'N/C',
+      _ => paymentMethodLabel(method),
+    };
 
 // ── Quantity ─────────────────────────────────────────────────────────────────
 

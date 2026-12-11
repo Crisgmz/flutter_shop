@@ -20,12 +20,11 @@ import '../../../shared/widgets/app_snackbar.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
 import '../../cash_register/data/cash_register_repository.dart';
+import '../../cash_register/presentation/cash_register_form_dialog.dart';
 import '../../cash_register/presentation/cash_register_providers.dart';
 import '../../inventory/data/file_io_helper.dart';
 import '../../inventory/data/inventory_repository.dart';
 import '../../inventory/presentation/inventory_providers.dart';
-import '../../users/data/users_repository.dart';
-import '../../users/presentation/users_providers.dart';
 import '../data/app_settings.dart';
 import 'app_settings_providers.dart';
 import 'settings_providers.dart';
@@ -198,13 +197,6 @@ class _Body extends StatelessWidget {
           onSave: onSave,
         ),
         const SizedBox(height: AppTokens.s24),
-        _SuspendedSalesSection(
-          key: sectionKeys[AppSettingsSection.suspendedSales],
-          settings: settings,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        const SizedBox(height: AppTokens.s24),
         _ApplicationSection(
           key: sectionKeys[AppSettingsSection.application],
           settings: settings,
@@ -296,7 +288,6 @@ class _SidebarItem extends StatelessWidget {
     AppSettingsSection.employee: Icons.badge_outlined,
     AppSettingsSection.taxCurrency: Icons.attach_money_outlined,
     AppSettingsSection.salesReceipt: Icons.receipt_long_outlined,
-    AppSettingsSection.suspendedSales: Icons.pause_circle_outline,
     AppSettingsSection.application: Icons.tune,
   };
 
@@ -866,7 +857,10 @@ class _EnumRow<T> extends StatelessWidget {
           SizedBox(
             width: 240,
             child: DropdownButtonFormField<T>(
-              initialValue: value,
+              // Un valor guardado que ya no está entre las opciones (p. ej.
+              // "Pago móvil" como método por defecto) no debe romper la
+              // pantalla: queda vacío hasta que se elija otro.
+              initialValue: options.containsKey(value) ? value : null,
               isExpanded: true,
               decoration: const InputDecoration(
                 isDense: true,
@@ -915,6 +909,8 @@ class _CompanyInfoSection extends StatelessWidget {
           value: settings.companyName,
           column: 'company_name',
           hint: 'Mi Negocio S.R.L.',
+          helper: 'Sale en el encabezado de facturas, tickets, cotizaciones '
+              'y recibos. Vacío = el nombre de la sucursal.',
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -940,13 +936,6 @@ class _CompanyInfoSection extends StatelessWidget {
           column: 'company_tax_id',
           maxLength: 11,
           helper: 'Formato RD: 9 u 11 dígitos.',
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Sitio web',
-          value: settings.companyWebsite,
-          column: 'company_website',
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1069,13 +1058,6 @@ class _CompanyInfoSection extends StatelessWidget {
           label: 'URL del sello',
           value: settings.companyStampUrl,
           column: 'company_stamp_url',
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'URL de la firma',
-          value: settings.companySignatureUrl,
-          column: 'company_signature_url',
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1271,18 +1253,6 @@ class _InventorySection extends StatelessWidget {
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
-        _EnumRow<String>(
-          label: 'Id a mostrar en el código de barras',
-          column: 'inv_barcode_id_source',
-          value: settings.invBarcodeIdSource,
-          options: const {
-            'item_id': 'ID interno',
-            'barcode': 'Código de barras',
-            'sku': 'SKU',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
         _BoolRow(
           label: 'No permitir venta por debajo del costo',
           column: 'inv_disallow_below_cost',
@@ -1329,20 +1299,6 @@ class _InventorySection extends StatelessWidget {
           helper: 'Apagado (recomendado): los IMEIs entran por Compras '
               '(con "Agregar IMEI en la compra" en el producto).',
         ),
-        _BoolRow(
-          label: 'Resaltar artículos en stock mínimo',
-          column: 'inv_highlight_min_stock',
-          value: settings.invHighlightMinStock,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Desactivar calculadora de margen de precio',
-          column: 'inv_disable_margin_calculator',
-          value: settings.invDisableMarginCalculator,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
         _PriceTypesEditor(
           values: settings.salePriceTypes,
           isReadOnly: isReadOnly,
@@ -1350,6 +1306,17 @@ class _InventorySection extends StatelessWidget {
         ),
         _CategoriesEditor(isReadOnly: isReadOnly),
         _CashRegistersEditor(isReadOnly: isReadOnly),
+        _TextRow(
+          label: 'Correos para los cierres de caja',
+          value: settings.raw['cash_closure_emails']?.toString(),
+          column: 'cash_closure_emails',
+          hint: 'dueno@minegocio.com, contador@minegocio.com',
+          helper: 'Al cerrar una caja se envía el cuadre completo (PDF) a '
+              'estos correos. Separa varios con coma (máximo 5). Vacío = no '
+              'se envía.',
+          isReadOnly: isReadOnly,
+          onSave: onSave,
+        ),
       ],
     );
   }
@@ -1389,7 +1356,7 @@ class _EmployeeSection extends StatelessWidget {
           value: settings.empSellerRequired,
           isReadOnly: isReadOnly,
           onSave: onSave,
-          helper: 'Restaurante: obliga asignar mesero al abrir la mesa.',
+          helper: 'No deja cobrar sin elegir el vendedor.',
         ),
         _EnumRow<String>(
           label: 'Vendedor por defecto',
@@ -1424,27 +1391,6 @@ class _EmployeeSection extends StatelessWidget {
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
-        _BoolRow(
-          label: 'Exigir login antes de cada venta',
-          column: 'emp_require_login_each_sale',
-          value: settings.empRequireLoginEachSale,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mantener mismo lugar tras cambiar de empleado',
-          column: 'emp_keep_position_after_switch',
-          value: settings.empKeepPositionAfterSwitch,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Activar registro de tiempo (entrada/salida)',
-          column: 'emp_time_clock_enabled',
-          value: settings.empTimeClockEnabled,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
       ],
     );
   }
@@ -1476,20 +1422,6 @@ class _TaxCurrencySection extends StatelessWidget {
           label: 'Marcar "precio incluye impuestos" por defecto en artículos nuevos',
           column: 'tax_default_price_includes_tax',
           value: settings.taxDefaultPriceIncludesTax,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Cargar impuesto sobre recepciones',
-          column: 'tax_charge_on_receivings',
-          value: settings.taxChargeOnReceivings,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Incluir impuestos en códigos de barras',
-          column: 'tax_include_in_barcodes',
-          value: settings.taxIncludeInBarcodes,
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1575,13 +1507,6 @@ class _SalesReceiptSection extends StatelessWidget {
           onSave: onSave,
         ),
         _BoolRow(
-          label: 'Ocultar firma en el recibo',
-          column: 'receipt_hide_signature',
-          value: settings.receiptHideSignature,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
           label: 'Mostrar id del artículo en el recibo',
           column: 'receipt_show_item_id',
           value: settings.receiptShowItemId,
@@ -1592,13 +1517,6 @@ class _SalesReceiptSection extends StatelessWidget {
           label: 'Ocultar código de barras en recibos',
           column: 'receipt_hide_barcode',
           value: settings.receiptHideBarcode,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Ocultar saldo de crédito del cliente en recibo',
-          column: 'receipt_hide_credit_balance',
-          value: settings.receiptHideCreditBalance,
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1620,106 +1538,6 @@ class _SalesReceiptSection extends StatelessWidget {
           onSave: onSave,
         ),
         if (settings.receiptDirectPrint) const _DirectPrintChromeHelp(),
-        _BoolRow(
-          label: 'Imprimir recibo después de compra/recepción',
-          column: 'receipt_print_after_purchase',
-          value: settings.receiptPrintAfterPurchase,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Imprimir duplicado automático para tarjeta de crédito',
-          column: 'receipt_auto_duplicate_on_credit_card',
-          value: settings.receiptAutoDuplicateOnCreditCard,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mostrar recibo después de suspender venta',
-          column: 'receipt_show_after_suspend',
-          value: settings.receiptShowAfterSuspend,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Envío automático por correo al cliente',
-          column: 'receipt_email_customer_auto',
-          value: settings.receiptEmailCustomerAuto,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        const _SubHeader('Interfaz de venta'),
-        _EnumRow<String>(
-          label: 'Columna a mostrar en interfaz de ventas',
-          column: 'sale_ui_column',
-          value: settings.saleUiColumn,
-          options: const {
-            'barcode': 'Código de barras',
-            'sku': 'SKU',
-            'category': 'Categoría',
-            'none': 'Ninguna',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Posicionar cursor en el campo del artículo',
-          column: 'sale_focus_item_field',
-          value: settings.saleFocusItemField,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _NumRow(
-          label: 'Ventas recientes por cliente a mostrar',
-          column: 'sale_recent_per_customer',
-          value: settings.saleRecentPerCustomer,
-          min: 0,
-          max: 100,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Desactivar la venta rápida',
-          column: 'sale_disable_quick_sale',
-          value: settings.saleDisableQuickSale,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-          helper: 'Oculta el botón de Venta Rápida en el panel.',
-        ),
-        _BoolRow(
-          label: 'No agrupar elementos iguales',
-          column: 'sale_no_group_identical_items',
-          value: settings.saleNoGroupIdenticalItems,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Editar precio si es 0 al añadir',
-          column: 'sale_edit_zero_price_on_add',
-          value: settings.saleEditZeroPriceOnAdd,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        const _SubHeader('Costos'),
-        _BoolRow(
-          label: 'Calcular costo promedio en compras',
-          column: 'sale_calc_avg_purchase_cost',
-          value: settings.saleCalcAvgPurchaseCost,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Método de promedio',
-          column: 'sale_avg_method',
-          value: settings.saleAvgMethod,
-          options: const {
-            'current_received_price': 'Precio actual recibido',
-            'weighted_avg': 'Promedio ponderado',
-            'last_purchase': 'Última compra',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
         const _SubHeader('Cliente y crédito'),
         _BoolRow(
           label: 'Requerir cliente para venta',
@@ -1732,32 +1550,6 @@ class _SalesReceiptSection extends StatelessWidget {
           label: 'Permitir ventas a crédito',
           column: 'credit_allow_sales',
           value: settings.creditAllowSales,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Permitir compras a crédito',
-          column: 'credit_allow_purchases',
-          value: settings.creditAllowPurchases,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'No vender a cliente cuando',
-          column: 'credit_block_when',
-          value: settings.creditBlockWhen,
-          options: const {
-            'exceeds_balance_limit': 'Excede límite de balance',
-            'has_overdue_invoices': 'Tiene facturas vencidas',
-            'never': 'Nunca bloquear',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Preguntar por CCV al pasar tarjeta de crédito',
-          column: 'credit_ask_ccv_on_card',
-          value: settings.creditAskCcvOnCard,
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1798,98 +1590,19 @@ class _SalesReceiptSection extends StatelessWidget {
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
-        _TextRow(
-          label: 'Prefijo de nota de débito',
-          column: 'prefix_debit_note',
-          value: settings.prefixDebitNote,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de conduce',
-          column: 'prefix_delivery',
-          value: settings.prefixDelivery,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de cotización',
-          column: 'prefix_quote',
-          value: settings.prefixQuote,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de abono a línea de crédito',
-          column: 'prefix_credit_payment',
-          value: settings.prefixCreditPayment,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de pago a plazo',
-          column: 'prefix_installment_payment',
-          value: settings.prefixInstallmentPayment,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de compra',
-          column: 'prefix_purchase',
-          value: settings.prefixPurchase,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de orden de compra',
-          column: 'prefix_purchase_order',
-          value: settings.prefixPurchaseOrder,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Prefijo de recibo',
-          column: 'prefix_receipt',
-          value: settings.prefixReceipt,
-          maxLength: 10,
-          uppercase: true,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
         const _SubHeader('Métodos de pago'),
         _EnumRow<String>(
           label: 'Método de pago por defecto',
           column: 'payment_method_default',
           value: settings.paymentMethodDefault,
+          // Los mismos métodos del cuadro de cobro del POS.
           options: const {
             'cash': 'Efectivo',
             'card': 'Tarjeta',
             'transfer': 'Transferencia',
-            'mobile': 'Pago móvil',
+            'other': 'Otro',
             'credit': 'Crédito',
-            'mixed': 'Mixto',
           },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mostrar canales de pago en la venta',
-          column: 'payment_show_channels_in_sale',
-          value: settings.paymentShowChannelsInSale,
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -1903,120 +1616,13 @@ class _SalesReceiptSection extends StatelessWidget {
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
-        const SizedBox(height: AppTokens.s8),
-        Text(
-          'Métodos de pago habilitados: ${settings.paymentMethodsEnabled.join(", ")}. '
-          'Editor multi-select disponible en sub-fase 6.I.',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppTokens.mutedForeground,
-              ),
-        ),
-        const _SubHeader('Formato y políticas'),
-        _EnumRow<String>(
-          label: 'Formato de factura por defecto',
-          column: 'invoice_default_format',
-          value: settings.invoiceDefaultFormat,
-          options: const {
-            'pos_invoice': 'Factura POS (térmica)',
-            'letter_invoice': 'Factura tamaño carta',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Formato de factura (B2X)',
-          column: 'invoice_b2x_format',
-          value: settings.invoiceB2xFormat,
-          options: const {
-            'b2c': 'B2C - Consumidor',
-            'b2b': 'B2B - Empresa',
-            'b2g': 'B2G - Gobierno',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Política de devoluciones',
-          column: 'return_policy',
-          value: settings.returnPolicy,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _TextRow(
-          label: 'Anuncios / especiales',
-          column: 'announcements',
-          value: settings.announcements,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
       ],
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Sección 6: Cuentas abiertas / Suspendidas
-// ─────────────────────────────────────────────────────────────────────────
-
-class _SuspendedSalesSection extends StatelessWidget {
-  const _SuspendedSalesSection({
-    super.key,
-    required this.settings,
-    required this.isReadOnly,
-    required this.onSave,
-  });
-
-  final AppSettings settings;
-  final bool isReadOnly;
-  final void Function(String column, dynamic value) onSave;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SectionCard(
-      section: AppSettingsSection.suspendedSales,
-      children: [
-        _BoolRow(
-          label: 'Ocultar cuentas por pagar en informes de tienda',
-          column: 'suspended_hide_payables_in_reports',
-          value: settings.suspendedHidePayablesInReports,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Ocultar pagos de cuenta en totales del informe',
-          column: 'suspended_hide_account_payments_in_totals',
-          value: settings.suspendedHideAccountPaymentsInTotals,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Cambiar fecha de venta al suspender',
-          column: 'suspended_change_date_on_suspend',
-          value: settings.suspendedChangeDateOnSuspend,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Cambiar fecha de venta al completar suspendida',
-          column: 'suspended_change_date_on_complete',
-          value: settings.suspendedChangeDateOnComplete,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mostrar recibo después de suspensión',
-          column: 'suspended_show_receipt_after',
-          value: settings.suspendedShowReceiptAfter,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// Sección 7: Aplicación
+// Sección 6: Aplicación
 // ─────────────────────────────────────────────────────────────────────────
 
 class _ApplicationSection extends StatelessWidget {
@@ -2036,44 +1642,6 @@ class _ApplicationSection extends StatelessWidget {
     return _SectionCard(
       section: AppSettingsSection.application,
       children: [
-        _BoolRow(
-          label: 'Activar verificación en dos pasos',
-          column: 'app_2fa_enabled',
-          value: settings.app2faEnabled,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-          helper: 'Próximamente — flag guardado, implementación PRD futuro.',
-        ),
-        _BoolRow(
-          label: 'Modo de prueba (ventas no guardan)',
-          column: 'app_test_mode',
-          value: settings.appTestMode,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-          helper: 'Próximamente — flag guardado, implementación PRD futuro.',
-        ),
-        _BoolRow(
-          label: 'Activar cambio rápido de usuario',
-          column: 'app_quick_user_switch',
-          value: settings.appQuickUserSwitch,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Habilitar conduces',
-          column: 'app_enable_delivery_notes',
-          value: settings.appEnableDeliveryNotes,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Idioma',
-          column: 'app_language',
-          value: settings.appLanguage,
-          options: const {'es': 'Español', 'en': 'English'},
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
         _EnumRow<String>(
           label: 'Formato de fecha',
           column: 'app_date_format',
@@ -2091,106 +1659,6 @@ class _ApplicationSection extends StatelessWidget {
           column: 'app_time_format',
           value: settings.appTimeFormat,
           options: const {'12h': '12 horas', '24h': '24 horas'},
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Ocultar precio en códigos de barras',
-          column: 'app_hide_price_in_barcodes',
-          value: settings.appHidePriceInBarcodes,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Activar sistema de fidelización',
-          column: 'app_loyalty_enabled',
-          value: settings.appLoyaltyEnabled,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-          helper: 'Próximamente — flag guardado, implementación PRD futuro.',
-        ),
-        _BoolRow(
-          label: 'Sonidos para mensajes de estado',
-          column: 'app_status_sounds',
-          value: settings.appStatusSounds,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _NumRow(
-          label: 'Filas por página en búsqueda',
-          column: 'app_search_rows_per_page',
-          value: settings.appSearchRowsPerPage,
-          min: 5,
-          max: 100,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _NumRow(
-          label: 'Elementos por página en cuadrícula',
-          column: 'app_grid_items_per_page',
-          value: settings.appGridItemsPerPage,
-          min: 5,
-          max: 100,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Orden de vista en búsqueda',
-          column: 'app_search_sort_order',
-          value: settings.appSearchSortOrder,
-          options: const {
-            'newest_first': 'Más nuevos primero',
-            'oldest_first': 'Más viejos primero',
-            'alphabetical': 'Alfabético',
-          },
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Ocultar estadísticas del panel',
-          column: 'app_hide_panel_stats',
-          value: settings.appHidePanelStats,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mostrar selector de idioma',
-          column: 'app_show_language_switcher',
-          value: settings.appShowLanguageSwitcher,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Mostrar reloj en cabecera',
-          column: 'app_show_header_clock',
-          value: settings.appShowHeaderClock,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _BoolRow(
-          label: 'Acelerar consultas de búsqueda',
-          column: 'app_fast_search_queries',
-          value: settings.appFastSearchQueries,
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Formato de hoja de cálculo',
-          column: 'app_spreadsheet_format',
-          value: settings.appSpreadsheetFormat,
-          options: const {'xlsx': 'XLSX (Excel)', 'csv': 'CSV'},
-          isReadOnly: isReadOnly,
-          onSave: onSave,
-        ),
-        _EnumRow<String>(
-          label: 'Comportamiento al cerrar sesión',
-          column: 'app_logout_behavior',
-          value: settings.appLogoutBehavior,
-          options: const {
-            'redirect_login': 'Redirigir al login',
-            'close_browser': 'Cerrar navegador',
-            'lock_screen': 'Bloquear pantalla',
-          },
           isReadOnly: isReadOnly,
           onSave: onSave,
         ),
@@ -2810,31 +2278,10 @@ class _CashRegistersEditorState extends ConsumerState<_CashRegistersEditor> {
     }
   }
 
+  /// Mismo cuadro de permisos que el selector de caja de Ventas: da y
+  /// quita (antes quitar no hacía nada, paso 7).
   Future<void> _onAssignUsers(CashRegisterEntity caja) async {
-    final usersAsync = ref.read(usersListProvider);
-    final users = usersAsync.valueOrNull ?? const <UserEntity>[];
-
-    final selected = await showDialog<List<String>>(
-      context: context,
-      builder: (_) => _CashRegisterUsersDialog(
-        cajaName: caja.name,
-        allUsers: users,
-        initiallySelected: caja.assignedUserIds,
-      ),
-    );
-    if (selected == null) return;
-
-    try {
-      await ref.read(cashRegisterRepositoryProvider).setCashRegisterUsers(
-            cashRegisterId: caja.id,
-            userIds: selected,
-          );
-      ref.invalidate(cashRegistersProvider);
-      ref.invalidate(myCashRegistersProvider);
-    } catch (error) {
-      if (!mounted) return;
-      AppSnackBar.error(context, 'No se pudo guardar la asignación', error);
-    }
+    await editCashRegisterUsersWithDialog(context, caja);
   }
 
   @override
@@ -3049,88 +2496,6 @@ class _CashRegisterRowState extends State<_CashRegisterRow> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _CashRegisterUsersDialog extends StatefulWidget {
-  const _CashRegisterUsersDialog({
-    required this.cajaName,
-    required this.allUsers,
-    required this.initiallySelected,
-  });
-
-  final String cajaName;
-  final List<UserEntity> allUsers;
-  final List<String> initiallySelected;
-
-  @override
-  State<_CashRegisterUsersDialog> createState() =>
-      _CashRegisterUsersDialogState();
-}
-
-class _CashRegisterUsersDialogState extends State<_CashRegisterUsersDialog> {
-  late Set<String> _selected;
-
-  @override
-  void initState() {
-    super.initState();
-    _selected = widget.initiallySelected.toSet();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final activeUsers = widget.allUsers.where((u) => u.isActive).toList()
-      ..sort((a, b) => a.fullName.compareTo(b.fullName));
-
-    return AlertDialog(
-      title: Text('Usuarios de "${widget.cajaName}"'),
-      content: SizedBox(
-        width: 380,
-        height: 420,
-        child: activeUsers.isEmpty
-            ? const Center(
-                child: Text(
-                  'No hay usuarios activos en esta sucursal.\n'
-                  'Ve a Usuarios para invitar gente primero.',
-                  textAlign: TextAlign.center,
-                ),
-              )
-            : ListView.builder(
-                itemCount: activeUsers.length,
-                itemBuilder: (_, index) {
-                  final user = activeUsers[index];
-                  final isOn = _selected.contains(user.id);
-                  return CheckboxListTile(
-                    value: isOn,
-                    title: Text(user.fullName),
-                    subtitle: Text(
-                      user.email ?? user.role,
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    onChanged: (v) {
-                      setState(() {
-                        if (v == true) {
-                          _selected.add(user.id);
-                        } else {
-                          _selected.remove(user.id);
-                        }
-                      });
-                    },
-                  );
-                },
-              ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _selected.toList()),
-          child: const Text('Guardar'),
-        ),
-      ],
     );
   }
 }

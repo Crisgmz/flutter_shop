@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../core/config/env.dart';
 import '../features/auth/presentation/auth_providers.dart';
 import '../features/auth/presentation/login_page.dart';
+import '../features/auth/presentation/reset_password_page.dart';
 import '../features/auth/presentation/signup_page.dart';
 import '../features/auth/presentation/signup_success_page.dart';
 import '../features/branches/presentation/branches_page.dart';
@@ -55,6 +56,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (_, state) {
       final loggedIn = authRepo.currentSession != null;
       final loc = state.matchedLocation;
+      // El enlace de "Olvidé mi contraseña" abre con o sin sesión, y al
+      // canjearlo aparece la sesión: no se manda ni al login ni al panel.
+      if (loc == resetPasswordRoute) return null;
       final isPublic = loc == '/login' ||
           loc == '/registro' ||
           loc == '/registro/exito';
@@ -68,6 +72,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
       GoRoute(path: '/registro', builder: (_, _) => const SignupPage()),
+      GoRoute(
+        path: resetPasswordRoute,
+        builder: (_, state) => ResetPasswordPage(
+          tokenHash: state.uri.queryParameters['token_hash'],
+        ),
+      ),
       GoRoute(
         path: '/registro/exito',
         builder: (_, state) => SignupSuccessPage(

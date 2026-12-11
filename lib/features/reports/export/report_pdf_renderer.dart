@@ -261,7 +261,10 @@ class ReportPdfRenderer {
         width: 0.5,
       ),
       children: [
+        // Encabezado repetido en cada página: en un reporte largo, desde la
+        // segunda hoja no se sabía qué era cada columna.
         pw.TableRow(
+          repeat: true,
           decoration: pw.BoxDecoration(color: accent),
           children: [
             for (var i = 0; i < table.columns.length; i++)

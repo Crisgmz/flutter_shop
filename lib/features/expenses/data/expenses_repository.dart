@@ -330,7 +330,10 @@ class ExpensesRepository {
           'GASTO-${expenseId.replaceAll('-', '').substring(0, 8).toUpperCase()}',
       issuedAt: expenseDate,
       branch: PrintBranchIdentity(
-        name: (branch['name'] ?? 'Sucursal').toString(),
+        name: documentBusinessName(
+          companyName: settings['company_name'],
+          branchName: branch['name'],
+        ),
         address: _expenseFirstNonEmpty([
           settings['company_address'],
           branch['address'],

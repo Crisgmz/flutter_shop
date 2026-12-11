@@ -9,10 +9,12 @@ import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
+import '../../settings/presentation/app_settings_providers.dart';
 import '../../shell/presentation/shell_providers.dart';
 import '../data/cash_closure_pdf_builder.dart';
 import '../data/cash_register_repository.dart';
 import 'cash_closure_detail_dialog.dart';
+import 'cash_closure_email.dart';
 import 'cash_register_providers.dart';
 
 class CashRegisterPage extends ConsumerStatefulWidget {
@@ -79,6 +81,7 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                       )
                     : DataTable(
                         columns: [
+                          const DataColumn(label: Text('Caja')),
                           // Para todos: con la caja compartida la lista del
                           // cajero también trae los turnos de sus compañeros.
                           const DataColumn(label: Text('Cajero')),
@@ -99,6 +102,14 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                             .map(
                               (session) => DataRow(
                                 cells: [
+                                  // Las sesiones viejas sin caja: guion.
+                                  DataCell(Text(
+                                    data.registerNameBySessionId[session.id] ??
+                                        '-',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  )),
                                   DataCell(Text(
                                     data.cashierNameBySessionId[session.id] ??
                                         '-',
@@ -585,18 +596,39 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
       }
       ref.invalidate(cashRegisterDataProvider);
       ref.invalidate(myOpenCashSessionsProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Caja cerrada correctamente.'),
-          // El cajero se queda con su comprobante firmado de lo que entregó.
-          // El cuadre completo se reimprime desde la fila de la sesión.
-          action: input.denominations.isEmpty
+
+      // Paso 4: el cuadre completo a los correos de Configuración. Sin
+      // esperar: el cajero sigue trabajando y el resultado sale en un aviso.
+      final closureEmails =
+          ref.read(appSettingsProvider).valueOrNull?.cashClosureEmails ??
+              const <String>[];
+      if (closureEmails.isNotEmpty) _emailClosedSession(sessionId);
+
+      // Al cerrar se ofrece el cierre completo, con el detalle de ventas del
+      // día, y el desglose del efectivo (el cajero se queda con su
+      // comprobante de lo que entregó). Los dos se reimprimen desde la fila
+      // de la sesión.
+      CashSessionEntity? closed;
+      try {
+        closed = await repository.fetchSession(sessionId);
+      } catch (_) {
+        closed = null;
+      }
+      if (!mounted) return;
+      if (closed == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Caja cerrada correctamente.')),
+        );
+        return;
+      }
+      final session = closed;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _ClosedSessionDialog(
+          onPrintClosure: (widthMm) => _onReprint(session, widthMm),
+          onPrintCashCount: input.denominations.isEmpty
               ? null
-              : SnackBarAction(
-                  label: 'Imprimir desglose',
-                  onPressed: () => _printCashCount(input),
-                ),
-          duration: const Duration(seconds: 8),
+              : () => _printCashCount(input),
         ),
       );
     } catch (error) {
@@ -604,6 +636,34 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('No se pudo cerrar caja: $error')));
+    }
+  }
+
+  /// Manda por correo el cierre recién hecho. Todo lo que usa de `ref` se
+  /// lee antes del primer await.
+  Future<void> _emailClosedSession(String sessionId) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repository = ref.read(cashRegisterRepositoryProvider);
+    final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
+    try {
+      final session = await repository.fetchSession(sessionId);
+      if (session == null) return;
+      final sentTo = await sendClosureByEmail(
+        repository: repository,
+        session: session,
+        branchName: branchName,
+      );
+      messenger.showSnackBar(
+        SnackBar(content: Text('Cierre enviado por correo a ${sentTo.join(', ')}.')),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'El cierre no se pudo enviar por correo: ${closureEmailError(error)}',
+          ),
+        ),
+      );
     }
   }
 
@@ -1020,6 +1080,72 @@ class _OpenSessionDialogState extends State<_OpenSessionDialog> {
   }
 }
 
+/// Después de cerrar: imprimir el cierre completo (con el detalle de ventas
+/// del día) o el desglose del efectivo contado. Cada botón imprime en su
+/// propio clic, sin esperas antes: el navegador exige el gesto del usuario
+/// para abrir la ventana de impresión. El cuadro queda abierto para poder
+/// sacar los dos.
+class _ClosedSessionDialog extends StatefulWidget {
+  const _ClosedSessionDialog({
+    required this.onPrintClosure,
+    this.onPrintCashCount,
+  });
+
+  final void Function(double widthMm) onPrintClosure;
+
+  /// Null si el cierre no tiene desglose por denominación.
+  final VoidCallback? onPrintCashCount;
+
+  @override
+  State<_ClosedSessionDialog> createState() => _ClosedSessionDialogState();
+}
+
+class _ClosedSessionDialogState extends State<_ClosedSessionDialog> {
+  double _widthMm = 80;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Caja cerrada'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '¿Imprimir el cierre con el detalle de ventas del día?',
+          ),
+          const SizedBox(height: AppTokens.s12),
+          SegmentedButton<double>(
+            segments: const [
+              ButtonSegment(value: 80, label: Text('80 mm')),
+              ButtonSegment(value: 58, label: Text('58 mm')),
+            ],
+            selected: {_widthMm},
+            onSelectionChanged: (s) => setState(() => _widthMm = s.first),
+            showSelectedIcon: false,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Listo'),
+        ),
+        if (widget.onPrintCashCount != null)
+          OutlinedButton(
+            onPressed: widget.onPrintCashCount,
+            child: const Text('Imprimir desglose'),
+          ),
+        FilledButton.icon(
+          onPressed: () => widget.onPrintClosure(_widthMm),
+          icon: const Icon(Icons.print_outlined, size: 18),
+          label: const Text('Imprimir cierre'),
+        ),
+      ],
+    );
+  }
+}
+
 class _CloseSessionDialog extends StatefulWidget {
   const _CloseSessionDialog();
 
@@ -1236,6 +1362,7 @@ class _AllCashiersPanel extends ConsumerWidget {
                     ),
                     child: DataTable(
                   columns: const [
+                    DataColumn(label: Text('Caja')),
                     DataColumn(label: Text('Cajero')),
                     DataColumn(label: Text('Apertura')),
                     DataColumn(
@@ -1252,6 +1379,7 @@ class _AllCashiersPanel extends ConsumerWidget {
                   rows: [
                     for (final o in overviews)
                       DataRow(cells: [
+                        DataCell(Text(o.registerName ?? '-')),
                         DataCell(Text(
                           o.cashierName,
                           style: const TextStyle(

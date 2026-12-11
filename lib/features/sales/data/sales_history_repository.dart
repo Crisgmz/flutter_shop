@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/select_in.dart';
 import 'sales_repository.dart' show SalePaymentLine;
 
 export 'sales_repository.dart' show SalePaymentLine;
@@ -170,6 +171,30 @@ class SalesHistoryFilter {
   }
 }
 
+/// Consulta de `sales_history_entries` ya resuelta para un filtro: la caja
+/// traducida a sus sesiones y la búsqueda a condiciones `or`. Se arma una
+/// vez y sirve para todas las páginas (ver `_prepareQuery`).
+class _EntriesQuery {
+  const _EntriesQuery({
+    required this.branchId,
+    required this.filter,
+    this.sessionIds,
+    this.search,
+  });
+
+  final String branchId;
+  final SalesHistoryFilter filter;
+  final List<String>? sessionIds;
+  final List<String>? search;
+
+  _EntriesQuery withSearch(List<String> conditions) => _EntriesQuery(
+        branchId: branchId,
+        filter: filter,
+        sessionIds: sessionIds,
+        search: conditions,
+      );
+}
+
 class SalesHistoryRepository {
   SalesHistoryRepository(this._client);
 
@@ -177,6 +202,9 @@ class SalesHistoryRepository {
 
   /// Tamaño de página estándar para la lista de ventas anteriores.
   static const pageSize = 25;
+
+  /// Tope de documentos del PDF del historial ([fetchAll]).
+  static const exportMaxRows = 5000;
 
   /// Trae una página del historial UNIFICADO (ventas + devoluciones) desde la
   /// vista `public.sales_history_entries`, con filtros y enriquecimiento
@@ -188,76 +216,79 @@ class SalesHistoryRepository {
     SalesHistoryFilter filter = const SalesHistoryFilter(),
   }) async {
     final branchId = await _currentBranchId();
-    if (branchId == null) {
+    final query =
+        branchId == null ? null : await _prepareQuery(branchId, filter);
+    if (query == null) {
       return SalesHistoryPage(rows: const [], hasMore: false);
     }
 
-    final clientsById = await _loadClientsById(branchId);
-    final cashiersById = await _loadCashiersById();
-
     final from = pageIndex * pageSize;
-    final to = from + pageSize; // pedimos 1 extra para saber si hay más
+    // Se pide 1 de más para saber si hay otra página.
+    final rows = await _fetchEntries(query, from, from + pageSize);
+    final hasMore = rows.length > pageSize;
+    final page = hasMore ? rows.sublist(0, pageSize) : rows;
+    return SalesHistoryPage(
+      rows: await _enrich(query.branchId, page),
+      hasMore: hasMore,
+    );
+  }
 
+  /// TODO el historial del filtro, no solo la página en pantalla: es lo que
+  /// lleva el PDF. Se trae de 1000 en 1000 (el tope por petición del
+  /// servidor) hasta [maxRows]; `hasMore` avisa si quedaron documentos fuera.
+  Future<SalesHistoryPage> fetchAll({
+    SalesHistoryFilter filter = const SalesHistoryFilter(),
+    int maxRows = exportMaxRows,
+  }) async {
+    final branchId = await _currentBranchId();
+    final query =
+        branchId == null ? null : await _prepareQuery(branchId, filter);
+    if (query == null) {
+      return SalesHistoryPage(rows: const [], hasMore: false);
+    }
+
+    const chunk = 1000;
+    final rows = <Map<String, dynamic>>[];
+    while (true) {
+      final from = rows.length;
+      // Hasta maxRows + 1: la fila de más dice si el filtro tiene más.
+      final to = (from + chunk < maxRows + 1 ? from + chunk : maxRows + 1) - 1;
+      final batch = await _fetchEntries(query, from, to);
+      rows.addAll(batch);
+      if (batch.length < to - from + 1 || rows.length > maxRows) break;
+    }
+    final hasMore = rows.length > maxRows;
+    final kept = hasMore ? rows.sublist(0, maxRows) : rows;
+    return SalesHistoryPage(
+      rows: await _enrich(query.branchId, kept),
+      hasMore: hasMore,
+    );
+  }
+
+  /// Traduce el filtro a lo que entiende la vista: la caja a sus sesiones y
+  /// la búsqueda a condiciones `or`. `null` = el filtro no puede dar nada
+  /// (caja que nunca abrió sesión, proforma que no existe).
+  Future<_EntriesQuery?> _prepareQuery(
+    String branchId,
+    SalesHistoryFilter filter,
+  ) async {
     // Filtro por caja: los documentos guardan `cash_session_id`, así que se
-    // traducen las sesiones de esa caja a ids. Si la caja nunca abrió sesión,
-    // no hay nada que mostrar.
+    // traducen las sesiones de esa caja a ids.
+    List<String>? sessionIds;
     final registerId = filter.cashRegisterId;
-    List<String>? registerSessionIds;
     if (registerId != null && registerId.isNotEmpty) {
-      registerSessionIds = await _sessionIdsForRegister(
+      sessionIds = await _sessionIdsForRegister(
         branchId: branchId,
         cashRegisterId: registerId,
         filter: filter,
       );
-      if (registerSessionIds.isEmpty) {
-        return SalesHistoryPage(rows: const [], hasMore: false);
-      }
+      if (sessionIds.isEmpty) return null;
     }
-
-    Future<List<dynamic>> runQuery(List<String>? searchConditions) {
-      var query = _client
-          .from('sales_history_entries')
-          .select(
-            'entry_kind, id, branch_id, doc_number, doc_date, status, '
-            'receipt_type, ncf, subtotal, tax_amount, total_amount, '
-            'paid_amount, balance_due, due_date, client_id, cashier_id, '
-            'cash_session_id, notes, refund_method',
-          )
-          .eq('branch_id', branchId);
-      // Nota: las ventas anuladas (voided) SÍ se incluyen — deben quedar en el
-      // historial marcadas como "Anulada", no desaparecer.
-
-      if (filter.from != null) {
-        query = query.gte('doc_date', filter.from!.toIso8601String());
-      }
-      if (filter.to != null) {
-        // incluir todo el día
-        final endOfDay = DateTime(
-          filter.to!.year,
-          filter.to!.month,
-          filter.to!.day,
-          23,
-          59,
-          59,
-        );
-        query = query.lte('doc_date', endOfDay.toIso8601String());
-      }
-      if (filter.statuses.isNotEmpty) {
-        query = query.inFilter('status', filter.statuses);
-      }
-      // `receipt_type` es texto en la vista: no falla aunque la migración
-      // 110 no haya corrido (simplemente no hay proformas).
-      if (filter.proformaOnly) {
-        query = query.eq('receipt_type', 'proforma');
-      }
-      if (searchConditions != null) {
-        query = query.or(searchConditions.join(','));
-      }
-      if (registerSessionIds != null) {
-        query = query.inFilter('cash_session_id', registerSessionIds);
-      }
-      return query.order('doc_date', ascending: false).range(from, to);
-    }
+    final base = _EntriesQuery(
+      branchId: branchId,
+      filter: filter,
+      sessionIds: sessionIds,
+    );
 
     // Búsqueda: con la RLS, Postgres no puede usar índices para `ilike` ni
     // para el IMEI (`@>`): esas búsquedas recorren todo el historial y en un
@@ -265,80 +296,120 @@ class SalesHistoryRepository {
     // NCF completo se busca EXACTO, que sí va por índice; solo si no aparece
     // se cae a la búsqueda parcial de siempre.
     final search = filter.search.trim();
-    List<dynamic> rows;
-    if (search.isEmpty) {
-      rows = await runQuery(null);
-    } else if (_proformaPattern.hasMatch(search)) {
+    if (search.isEmpty) return base;
+    if (_proformaPattern.hasMatch(search)) {
       // PRF-000001 no está en la vista: se busca la venta por su número de
       // proforma y se trae por id.
       final saleId = await _saleIdForProforma(branchId, search);
-      rows = saleId == null ? const [] : await runQuery(['id.eq.$saleId']);
-    } else if (_exactDocPattern.hasMatch(search) ||
-        _ncfPattern.hasMatch(search)) {
-      final upper = search.toUpperCase();
-      rows = await runQuery(['doc_number.eq.$upper', 'ncf.eq.$upper']);
-      if (rows.isEmpty) {
-        rows = await runQuery(await _partialSearchConditions(branchId, search));
-      }
-    } else {
-      rows = await runQuery(await _partialSearchConditions(branchId, search));
+      return saleId == null ? null : base.withSearch(['id.eq.$saleId']);
     }
+    if (_exactDocPattern.hasMatch(search) || _ncfPattern.hasMatch(search)) {
+      final upper = search.toUpperCase();
+      final exact = base.withSearch(['doc_number.eq.$upper', 'ncf.eq.$upper']);
+      if ((await _fetchEntries(exact, 0, 0)).isNotEmpty) return exact;
+    }
+    return base.withSearch(await _partialSearchConditions(branchId, search));
+  }
 
-    final list = rows
+  /// Filas [from]..[to] (inclusive) de la vista, de la más nueva a la más
+  /// vieja.
+  Future<List<Map<String, dynamic>>> _fetchEntries(
+    _EntriesQuery q,
+    int from,
+    int to,
+  ) async {
+    final filter = q.filter;
+    var query = _client
+        .from('sales_history_entries')
+        .select(
+          'entry_kind, id, branch_id, doc_number, doc_date, status, '
+          'receipt_type, ncf, subtotal, tax_amount, total_amount, '
+          'paid_amount, balance_due, due_date, client_id, cashier_id, '
+          'cash_session_id, notes, refund_method',
+        )
+        .eq('branch_id', q.branchId);
+    // Nota: las ventas anuladas (voided) SÍ se incluyen — deben quedar en el
+    // historial marcadas como "Anulada", no desaparecer.
+
+    if (filter.from != null) {
+      query = query.gte('doc_date', filter.from!.toIso8601String());
+    }
+    if (filter.to != null) {
+      // incluir todo el día
+      final endOfDay = DateTime(
+        filter.to!.year,
+        filter.to!.month,
+        filter.to!.day,
+        23,
+        59,
+        59,
+      );
+      query = query.lte('doc_date', endOfDay.toIso8601String());
+    }
+    if (filter.statuses.isNotEmpty) {
+      query = query.inFilter('status', filter.statuses);
+    }
+    // `receipt_type` es texto en la vista: no falla aunque la migración
+    // 110 no haya corrido (simplemente no hay proformas).
+    if (filter.proformaOnly) {
+      query = query.eq('receipt_type', 'proforma');
+    }
+    if (q.search != null) {
+      query = query.or(q.search!.join(','));
+    }
+    if (q.sessionIds != null) {
+      query = query.inFilter('cash_session_id', q.sessionIds!);
+    }
+    final rows = await query.order('doc_date', ascending: false).range(from, to);
+    return rows
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList(growable: false);
+  }
 
-    final hasMore = list.length > pageSize;
-    final page = hasMore ? list.sublist(0, pageSize) : list;
+  /// Completa las filas de la vista con lo que no trae: líneas, cliente,
+  /// cajero, caja, ganancia, método de cobro y número de proforma. Todo se
+  /// pide por id en grupos (`selectIn`): con cientos de documentos, un solo
+  /// `in.(...)` pasaba el largo de URL y el navegador decía "Failed to fetch".
+  Future<List<SalesHistoryRow>> _enrich(
+    String branchId,
+    List<Map<String, dynamic>> page,
+  ) async {
+    if (page.isEmpty) return const [];
 
     bool isReturnRow(Map<String, dynamic> m) =>
         (m['entry_kind'] ?? 'sale').toString() == 'return';
-
-    final saleIds = page
-        .where((m) => !isReturnRow(m))
-        .map((m) => (m['id'] ?? '').toString())
+    List<String> idsOf(Iterable<Map<String, dynamic>> rows, String key) => rows
+        .map((m) => m[key]?.toString() ?? '')
         .where((id) => id.isNotEmpty)
-        .toList(growable: false);
-    final returnIds = page
-        .where(isReturnRow)
-        .map((m) => (m['id'] ?? '').toString())
-        .where((id) => id.isNotEmpty)
-        .toList(growable: false);
-
-    // Conteo de líneas: las ventas viven en sale_items, las devoluciones en
-    // return_items. Una query por tabla.
-    final itemsCount = <String, int>{
-      ...await _loadLineCounts('sale_items', 'sale_id', branchId, saleIds),
-      ...await _loadLineCounts(
-        'return_items',
-        'return_id',
-        branchId,
-        returnIds,
-      ),
-    };
-
-    // Caja (registro) que hizo cada documento, ganancia y método de cobro.
-    final sessionIds = page
-        .map((m) => m['cash_session_id']?.toString())
-        .whereType<String>()
-        .where((s) => s.isNotEmpty)
         .toSet()
         .toList(growable: false);
-    final registerBySession = await _loadRegisterNames(sessionIds);
-    final cogsById = <String, double>{
-      ...await _loadCogs('sale_items', 'sale_id', branchId, saleIds),
-      ...await _loadCogs('return_items', 'return_id', branchId, returnIds),
-    };
-    final methodBySale = await _loadPaymentMethods(branchId, saleIds);
+
+    final saleIds = idsOf(page.where((m) => !isReturnRow(m)), 'id');
+    final returnIds = idsOf(page.where(isReturnRow), 'id');
+
+    // Líneas y costo: las ventas viven en sale_items, las devoluciones en
+    // return_items.
+    final saleStats = await _loadItemStats('sale_items', 'sale_id', saleIds);
+    final returnStats =
+        await _loadItemStats('return_items', 'return_id', returnIds);
+    final itemsCount = {...saleStats.counts, ...returnStats.counts};
+    final cogsById = {...saleStats.cogs, ...returnStats.cogs};
+
+    final clientsById =
+        await _loadNamesById('clients', idsOf(page, 'client_id'));
+    final cashiersById =
+        await _loadNamesById('profiles', idsOf(page, 'cashier_id'));
+    final registerBySession =
+        await _loadRegisterNames(idsOf(page, 'cash_session_id'));
+    final methodBySale = await _loadPaymentMethods(saleIds);
     final proformaNumbers = await _loadProformaNumbers(
-      page
-          .where((m) => (m['receipt_type'] ?? '').toString() == 'proforma')
-          .map((m) => (m['id'] ?? '').toString())
-          .where((id) => id.isNotEmpty)
-          .toList(growable: false),
+      idsOf(
+        page.where((m) => (m['receipt_type'] ?? '').toString() == 'proforma'),
+        'id',
+      ),
     );
 
-    final result = page.map((m) {
+    return page.map((m) {
       final id = (m['id'] ?? '').toString();
       final isReturn = isReturnRow(m);
       final clientId = m['client_id']?.toString();
@@ -372,8 +443,6 @@ class SalesHistoryRepository {
       m['proforma_number'] = proformaNumbers[id];
       return SalesHistoryRow.fromMap(m);
     }).toList(growable: false);
-
-    return SalesHistoryPage(rows: result, hasMore: hasMore);
   }
 
   /// Sesiones (cash_sessions) de una caja, para traducir "caja 1" a los
@@ -779,44 +848,64 @@ class SalesHistoryRepository {
 
   /// Cantidad de líneas por documento. Sirve igual para `sale_items`
   /// (`sale_id`) que para `return_items` (`return_id`).
-  Future<Map<String, int>> _loadLineCounts(
+  /// Cantidad de líneas y COGS (costo de lo vendido / devuelto) por
+  /// documento = Σ(cantidad × costo del producto). Sirve para `sale_items`
+  /// (`sale_id`) y para `return_items` (`return_id`). La ganancia se calcula
+  /// luego como subtotal − COGS, igual que las vistas de márgenes del sistema.
+  Future<({Map<String, int> counts, Map<String, double> cogs})> _loadItemStats(
     String table,
     String idColumn,
-    String branchId,
     List<String> ids,
   ) async {
-    if (ids.isEmpty) return const {};
-    final rows = await _client
-        .from(table)
-        .select(idColumn)
-        .eq('branch_id', branchId)
-        .inFilter(idColumn, ids);
+    if (ids.isEmpty) return (counts: <String, int>{}, cogs: <String, double>{});
+    final items = await selectIn(
+      _client,
+      table: table,
+      columns: '$idColumn, product_id, quantity',
+      column: idColumn,
+      values: ids,
+    );
+
+    final productCosts = <String, double>{
+      for (final row in await selectIn(
+        _client,
+        table: 'products',
+        columns: 'id, cost',
+        column: 'id',
+        values: items.map((row) => row['product_id']?.toString() ?? ''),
+      ))
+        row['id'].toString(): _d(row['cost']),
+    };
 
     final counts = <String, int>{};
-    for (final row in rows) {
-      final key = ((row as Map)[idColumn] ?? '').toString();
-      if (key.isEmpty) continue;
+    final cogs = <String, double>{};
+    for (final row in items) {
+      final key = row[idColumn]?.toString();
+      if (key == null || key.isEmpty) continue;
       counts[key] = (counts[key] ?? 0) + 1;
+      final cost = productCosts[row['product_id']?.toString()] ?? 0;
+      cogs[key] = (cogs[key] ?? 0) + _d(row['quantity']) * cost;
     }
-    return counts;
+    return (counts: counts, cogs: cogs);
   }
 
-  /// Nombre de la caja (cash_register) por cada cash_session_id.
-  /// sales.cash_session_id -> cash_sessions.cash_register_id -> cash_registers.name
-  /// Números PRF de las proformas de la página, aparte de la vista: la
-  /// columna nace con la migración 110 y pedirla en la vista rompería el
-  /// historial mientras no se corra.
+  /// Números PRF de las proformas, aparte de la vista: la columna nace con
+  /// la migración 110 y pedirla en la vista rompería el historial mientras
+  /// no se corra.
   Future<Map<String, String>> _loadProformaNumbers(List<String> saleIds) async {
     if (saleIds.isEmpty) return const {};
     try {
-      final rows = await _client
-          .from('sales')
-          .select('id, proforma_number')
-          .inFilter('id', saleIds);
+      final rows = await selectIn(
+        _client,
+        table: 'sales',
+        columns: 'id, proforma_number',
+        column: 'id',
+        values: saleIds,
+      );
       return {
-        for (final raw in rows)
-          if ((raw as Map)['proforma_number'] != null)
-            raw['id'].toString(): raw['proforma_number'].toString(),
+        for (final row in rows)
+          if (row['proforma_number'] != null)
+            row['id'].toString(): row['proforma_number'].toString(),
       };
     } catch (_) {
       return const {};
@@ -841,17 +930,20 @@ class SalesHistoryRepository {
     }
   }
 
+  /// Nombre de la caja (cash_register) por cada cash_session_id.
+  /// sales.cash_session_id -> cash_sessions.cash_register_id -> cash_registers.name
   Future<Map<String, String>> _loadRegisterNames(
     List<String> sessionIds,
   ) async {
-    if (sessionIds.isEmpty) return const {};
-    final rows = await _client
-        .from('cash_sessions')
-        .select('id, cash_registers(name)')
-        .inFilter('id', sessionIds);
+    final rows = await selectIn(
+      _client,
+      table: 'cash_sessions',
+      columns: 'id, cash_registers(name)',
+      column: 'id',
+      values: sessionIds,
+    );
     final result = <String, String>{};
-    for (final raw in rows) {
-      final row = Map<String, dynamic>.from(raw as Map);
+    for (final row in rows) {
       final id = row['id']?.toString();
       final reg = row['cash_registers'];
       final name = reg is Map ? reg['name']?.toString() : null;
@@ -862,70 +954,19 @@ class SalesHistoryRepository {
     return result;
   }
 
-  /// COGS (costo de lo vendido / devuelto) por documento =
-  /// Σ(cantidad × costo del producto). Sirve para `sale_items` (`sale_id`) y
-  /// para `return_items` (`return_id`). La ganancia se calcula luego como
-  /// subtotal − COGS, igual que las vistas de márgenes del sistema.
-  Future<Map<String, double>> _loadCogs(
-    String table,
-    String idColumn,
-    String branchId,
-    List<String> ids,
-  ) async {
-    if (ids.isEmpty) return const {};
-    final items = await _client
-        .from(table)
-        .select('$idColumn, product_id, quantity')
-        .eq('branch_id', branchId)
-        .inFilter(idColumn, ids);
-
-    final productIds = <String>{};
-    for (final raw in items) {
-      final pid = (raw as Map)['product_id']?.toString();
-      if (pid != null && pid.isNotEmpty) productIds.add(pid);
-    }
-
-    final productCosts = <String, double>{};
-    if (productIds.isNotEmpty) {
-      final products = await _client
-          .from('products')
-          .select('id, cost')
-          .inFilter('id', productIds.toList(growable: false));
-      for (final raw in products) {
-        final row = Map<String, dynamic>.from(raw as Map);
-        final id = row['id']?.toString();
-        if (id != null) productCosts[id] = _d(row['cost']);
-      }
-    }
-
-    final cogs = <String, double>{};
-    for (final raw in items) {
-      final row = Map<String, dynamic>.from(raw as Map);
-      final key = row[idColumn]?.toString();
-      if (key == null || key.isEmpty) continue;
-      final qty = _d(row['quantity']);
-      final cost = productCosts[row['product_id']?.toString()] ?? 0;
-      cogs[key] = (cogs[key] ?? 0) + qty * cost;
-    }
-    return cogs;
-  }
-
   /// Método de cobro por venta. Si hay varios métodos distintos en una misma
   /// venta lo marca como 'mixed'. Si no hay pagos registrados, queda null.
-  Future<Map<String, String>> _loadPaymentMethods(
-    String branchId,
-    List<String> saleIds,
-  ) async {
-    if (saleIds.isEmpty) return const {};
-    final rows = await _client
-        .from('payments')
-        .select('sale_id, payment_method')
-        .eq('branch_id', branchId)
-        .inFilter('sale_id', saleIds);
+  Future<Map<String, String>> _loadPaymentMethods(List<String> saleIds) async {
+    final rows = await selectIn(
+      _client,
+      table: 'payments',
+      columns: 'sale_id, payment_method',
+      column: 'sale_id',
+      values: saleIds,
+    );
 
     final methods = <String, Set<String>>{};
-    for (final raw in rows) {
-      final row = Map<String, dynamic>.from(raw as Map);
+    for (final row in rows) {
       final sid = row['sale_id']?.toString();
       final method = row['payment_method']?.toString();
       if (sid == null || method == null || method.isEmpty) continue;
@@ -939,24 +980,23 @@ class SalesHistoryRepository {
     };
   }
 
-  Future<Map<String, String>> _loadClientsById(String branchId) async {
-    final rows = await _client
-        .from('clients')
-        .select('id, full_name')
-        .eq('branch_id', branchId);
+  /// `full_name` por id (clientes o perfiles de los cajeros). Solo los de
+  /// las filas: traer todos los clientes de la sucursal se cortaba en 1000
+  /// filas y los demás salían como "Cliente General".
+  Future<Map<String, String>> _loadNamesById(
+    String table,
+    List<String> ids,
+  ) async {
+    final rows = await selectIn(
+      _client,
+      table: table,
+      columns: 'id, full_name',
+      column: 'id',
+      values: ids,
+    );
     return {
       for (final row in rows)
-        ((row as Map)['id'] ?? '').toString():
-            (row['full_name'] ?? '').toString(),
-    };
-  }
-
-  Future<Map<String, String>> _loadCashiersById() async {
-    final rows = await _client.from('profiles').select('id, full_name');
-    return {
-      for (final row in rows)
-        ((row as Map)['id'] ?? '').toString():
-            (row['full_name'] ?? '').toString(),
+        row['id'].toString(): (row['full_name'] ?? '').toString(),
     };
   }
 

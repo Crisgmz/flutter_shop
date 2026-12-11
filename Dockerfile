@@ -17,9 +17,10 @@ ARG APP_NAME="Busi Pos Web"
 # Copy source and compile
 COPY . .
 
-# index.html y manifest.json no leen dart-define: se les cambia el nombre aquí.
+# index.html, manifest.json y la plantilla del correo no leen dart-define:
+# se les cambia el nombre aquí.
 RUN NAME_SED=$(printf '%s' "$APP_NAME" | sed 's/[&|\\]/\\&/g') && \
-    sed -i "s|Busi Pos Web|${NAME_SED}|g" web/index.html web/manifest.json
+    sed -i "s|Busi Pos Web|${NAME_SED}|g" web/index.html web/manifest.json web/correo/recuperar-clave.html
 
 RUN flutter build web --release \
       --dart-define=SUPABASE_URL=${SUPABASE_URL} \

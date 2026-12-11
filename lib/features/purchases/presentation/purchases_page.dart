@@ -15,6 +15,12 @@ import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/print_receipt_dialog.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../inventory/data/file_io_helper.dart';
+import '../../inventory/data/inventory_repository.dart';
+import '../../inventory/presentation/inventory_providers.dart';
+import '../../inventory/presentation/product_form_dialog.dart';
+import '../../suppliers/data/suppliers_repository.dart';
+import '../../suppliers/presentation/supplier_form_dialog.dart';
+import '../../suppliers/presentation/suppliers_providers.dart';
 import '../data/purchases_excel_service.dart';
 import '../data/purchases_repository.dart';
 import 'purchases_providers.dart';
@@ -170,8 +176,12 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
 
     final input = await showDialog<PurchaseCreateInput>(
       context: context,
-      builder: (_) =>
-          _NewPurchaseDialog(suppliers: suppliers, products: products),
+      builder: (_) => _NewPurchaseDialog(
+        suppliers: suppliers,
+        products: products,
+        onCreateSupplier: _createSupplierInline,
+        onCreateProduct: _createProductInline,
+      ),
     );
 
     if (input == null || !mounted) return;
@@ -193,6 +203,71 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('No se pudo registrar compra: $error')),
       );
+    }
+  }
+
+  /// Alta de proveedor sin salir de la compra: el MISMO formulario completo de
+  /// Proveedores. Devuelve el proveedor recargado para dejarlo elegido.
+  Future<PurchaseSupplier?> _createSupplierInline() async {
+    final input = await showDialog<SupplierInput>(
+      context: context,
+      builder: (_) => const SupplierFormDialog(),
+    );
+    if (input == null || !mounted) return null;
+
+    try {
+      final id =
+          await ref.read(suppliersRepositoryProvider).saveSupplier(input);
+      ref.invalidate(suppliersListProvider);
+      ref.invalidate(purchaseSuppliersProvider);
+      final suppliers = await ref.read(purchaseSuppliersProvider.future);
+      return suppliers.where((s) => s.id == id).firstOrNull;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo crear el proveedor: $error')),
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Alta de producto sin salir de la compra: el MISMO formulario completo de
+  /// Inventario (como el "+" del POS). Devuelve el producto recargado para
+  /// dejarlo elegido en "Agregar item".
+  Future<PurchaseProduct?> _createProductInline() async {
+    final List<InventoryCategory> categories;
+    try {
+      categories = await ref.read(inventoryCategoriesProvider.future);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudieron cargar las categorías: $error')),
+        );
+      }
+      return null;
+    }
+    if (!mounted) return null;
+
+    final input = await showDialog<InventoryProductInput>(
+      context: context,
+      builder: (_) => ProductFormDialog(categories: categories),
+    );
+    if (input == null || !mounted) return null;
+
+    try {
+      final id = await ref.read(inventoryRepositoryProvider).saveProduct(input);
+      ref.invalidate(inventoryProductsProvider);
+      ref.invalidate(purchaseProductsProvider);
+      final products = await ref.read(purchaseProductsProvider.future);
+      return products.where((p) => p.id == id).firstOrNull;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo crear el producto: $error')),
+        );
+      }
+      return null;
     }
   }
 
@@ -229,6 +304,8 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
         suppliers: suppliers,
         products: products,
         initial: detail,
+        onCreateSupplier: _createSupplierInline,
+        onCreateProduct: _createProductInline,
       ),
     );
     if (input == null || !mounted) return;
@@ -693,10 +770,17 @@ class _NewPurchaseDialog extends StatefulWidget {
     required this.suppliers,
     required this.products,
     this.initial,
+    this.onCreateSupplier,
+    this.onCreateProduct,
   });
 
   final List<PurchaseSupplier> suppliers;
   final List<PurchaseProduct> products;
+
+  /// Alta sin salir de la compra: abren el formulario completo, guardan y
+  /// devuelven lo creado (o null si se canceló o falló) para dejarlo elegido.
+  final Future<PurchaseSupplier?> Function()? onCreateSupplier;
+  final Future<PurchaseProduct?> Function()? onCreateProduct;
 
   /// Si viene, el diálogo abre en modo edición precargado con esta compra.
   final PurchaseDetail? initial;
@@ -729,6 +813,15 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
   String? _lineProductId;
   final List<PurchaseLineInput> _lines = [];
 
+  /// Copias que crecen con lo que se crea desde aquí mismo.
+  late final List<PurchaseSupplier> _suppliers = [...widget.suppliers];
+  late final List<PurchaseProduct> _products = [...widget.products];
+
+  /// El proveedor y el buscador de producto solo leen su valor inicial al
+  /// crearse: tras un alta se reconstruyen (key nueva) para mostrar lo nuevo.
+  int _supplierFieldVersion = 0;
+  int _productFieldVersion = 0;
+
   @override
   void initState() {
     super.initState();
@@ -748,7 +841,7 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
       _expectedAt = initial.expectedAt;
       _dueDate = initial.dueDate;
       _paymentStatus = initial.paymentStatus;
-      final productsById = {for (final p in widget.products) p.id: p};
+      final productsById = {for (final p in _products) p.id: p};
       for (final item in initial.items) {
         final product = productsById[item.productId] ??
             PurchaseProduct(
@@ -812,10 +905,19 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.onCreateSupplier != null) ...[
+                  _createButton(
+                    label: 'Agregar proveedor',
+                    icon: Icons.add_circle,
+                    onPressed: _createSupplier,
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 DropdownButtonFormField<String>(
+                  key: ValueKey('supplier-$_supplierFieldVersion'),
                   initialValue: _supplierId,
                   decoration: const InputDecoration(labelText: 'Proveedor'),
-                  items: widget.suppliers
+                  items: _suppliers
                       .map(
                         (supplier) => DropdownMenuItem<String>(
                           value: supplier.id,
@@ -1002,34 +1104,27 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
                   decoration: const InputDecoration(labelText: 'Notas'),
                 ),
                 const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Agregar item',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                if (widget.onCreateProduct != null)
+                  _createButton(
+                    label: 'Agregar item',
+                    icon: Icons.add,
+                    onPressed: _createProduct,
+                  )
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Agregar item',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 if (dialogMobile)
                   Column(
                     children: [
-                      _ProductAutocomplete(
-                        products: widget.products,
-                        selectedId: _lineProductId,
-                        onSelected: (product) {
-                          setState(() {
-                            _lineProductId = product.id;
-                            _costController.text = product.cost.toStringAsFixed(
-                              2,
-                            );
-                            _priceController.text =
-                                product.price.toStringAsFixed(2);
-                            _syncMarginFromPrice();
-                          });
-                        },
-                      ),
+                      _productPicker(),
                       const SizedBox(height: 10),
                       Row(
                         children: [
@@ -1118,21 +1213,7 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
                   // El buscador va solo en su fila: compartiendo fila con los
                   // seis campos numéricos le quedaban ~200 px y la lista de
                   // productos salía igual de estrecha.
-                  _ProductAutocomplete(
-                    products: widget.products,
-                    selectedId: _lineProductId,
-                    onSelected: (product) {
-                      setState(() {
-                        _lineProductId = product.id;
-                        _costController.text = product.cost.toStringAsFixed(
-                          2,
-                        );
-                        _priceController.text =
-                            product.price.toStringAsFixed(2);
-                        _syncMarginFromPrice();
-                      });
-                    },
-                  ),
+                  _productPicker(),
                   const SizedBox(height: 10),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1316,6 +1397,69 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
     _priceController.text = priceFromMargin(cost, margin).toStringAsFixed(2);
   }
 
+  /// Buscador de producto de la fila "Agregar item".
+  Widget _productPicker() {
+    return _ProductAutocomplete(
+      key: ValueKey('product-$_productFieldVersion'),
+      products: _products,
+      selectedId: _lineProductId,
+      onSelected: _selectLineProduct,
+    );
+  }
+
+  /// Botón ancho de alta rápida (proveedor o producto) que abre el
+  /// formulario completo y deja elegido lo que se cree.
+  Widget _createButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        label: Text(label),
+      ),
+    );
+  }
+
+  void _selectLineProduct(PurchaseProduct product) {
+    setState(() {
+      _lineProductId = product.id;
+      _costController.text = product.cost.toStringAsFixed(2);
+      _priceController.text = product.price.toStringAsFixed(2);
+      _syncMarginFromPrice();
+    });
+  }
+
+  Future<void> _createSupplier() async {
+    final supplier = await widget.onCreateSupplier?.call();
+    if (supplier == null || !mounted) return;
+    setState(() {
+      _suppliers
+        ..removeWhere((s) => s.id == supplier.id)
+        ..add(supplier)
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      _supplierId = supplier.id;
+      _supplierFieldVersion++;
+    });
+  }
+
+  /// Crea el producto y lo deja listo en "Agregar item" con su costo y precio;
+  /// falta solo la cantidad y "Agregar".
+  Future<void> _createProduct() async {
+    final product = await widget.onCreateProduct?.call();
+    if (product == null || !mounted) return;
+    setState(() {
+      _products
+        ..removeWhere((p) => p.id == product.id)
+        ..add(product);
+      _productFieldVersion++;
+    });
+    _selectLineProduct(product);
+  }
+
   /// El precio de venta se escribió a mano → el margen se ajusta a ese precio.
   void _syncMarginFromPrice() {
     final cost = double.tryParse(_costController.text.trim()) ?? 0;
@@ -1346,7 +1490,7 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
       return;
     }
 
-    final product = widget.products.firstWhere((item) => item.id == productId);
+    final product = _products.firstWhere((item) => item.id == productId);
 
     // Producto con "Agregar IMEI en la compra": se piden los equipos que
     // entran y la cantidad de la línea pasa a ser la cantidad de IMEIs.
@@ -2354,6 +2498,7 @@ class _ReceiptProgress extends StatelessWidget {
 /// Reemplaza al Dropdown para que el usuario pueda tipear y filtrar.
 class _ProductAutocomplete extends StatefulWidget {
   const _ProductAutocomplete({
+    super.key,
     required this.products,
     required this.selectedId,
     required this.onSelected,

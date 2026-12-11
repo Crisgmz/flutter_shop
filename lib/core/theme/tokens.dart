@@ -50,6 +50,10 @@ abstract final class AppTokens {
   static const sidebarRing = Color(0xFF3B82F6); // HSL 217 91% 60%
   static const sidebarMuted = Color(0xFF4B77BE); // HSL 217 60% 40%
 
+  // Fondo degradado de las pantallas sin sesión (login, registro, clave).
+  static const authBlue = Color(0xFF0D5BD7);
+  static const authBlueDark = Color(0xFF084AA8);
+
   // ── Legacy Compatibility (Redundant but kept if used elsewhere) ───────────
   static const brandBlue = primary;
   static const brandBlueDark = sidebarBackground;

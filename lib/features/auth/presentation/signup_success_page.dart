@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/config/env.dart';
+import '../../../core/theme/tokens.dart';
 
 class SignupSuccessPage extends StatelessWidget {
   const SignupSuccessPage({super.key, this.companyName});
@@ -15,7 +16,7 @@ class SignupSuccessPage extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF0D5BD7), Color(0xFF084AA8)],
+            colors: [AppTokens.authBlue, AppTokens.authBlueDark],
           ),
         ),
         child: Center(

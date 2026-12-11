@@ -12,6 +12,7 @@ import '../../../shared/widgets/app_snackbar.dart';
 import '../../../shared/widgets/ncf_stock_banner.dart';
 import '../../../shared/widgets/print_receipt_dialog.dart';
 import '../../../shared/widgets/role_gate.dart';
+import '../../auth/presentation/auth_providers.dart' show supabaseClientProvider;
 import '../../cash_register/presentation/cash_register_providers.dart';
 import '../../dashboard/presentation/dashboard_providers.dart'
     show dashboardSalesProviders;
@@ -39,6 +40,7 @@ import 'pos_scan_listener.dart';
 import 'sale_invoice_details_fields.dart';
 import 'sales_history_providers.dart';
 import 'sales_providers.dart';
+import 'seller_picker.dart';
 
 class SalesPage extends ConsumerStatefulWidget {
   const SalesPage({super.key});
@@ -91,6 +93,10 @@ class _SalesPageState extends ConsumerState<SalesPage> {
   // arma en la página 2 (_PaymentDialog) al completar la venta.
   String _paymentMethod = 'cash';
   String? _clientId;
+
+  /// Vendedor elegido a mano. Null = el de "Vendedor por defecto" (ver
+  /// [_effectiveSellerId]).
+  String? _sellerId;
 
   /// Descontar el saldo a favor del cliente en esta venta. Se puede apagar
   /// para guardarlo o para venderle a crédito.
@@ -187,6 +193,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     _reopenedHeldSaleId = draft.heldSaleId;
     _returnOriginalSaleId = draft.returnOriginalSaleId;
     _returnOriginalSaleNumber = draft.returnOriginalSaleNumber;
+    _sellerId = draft.sellerId;
   }
 
   @override
@@ -217,6 +224,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       heldSaleId: _reopenedHeldSaleId,
       returnOriginalSaleId: _returnOriginalSaleId,
       returnOriginalSaleNumber: _returnOriginalSaleNumber,
+      sellerId: _sellerId,
     );
     ref.read(saleDraftProvider.notifier).state = draft;
     // Persistir también a localStorage (web) para sobrevivir recargas.
@@ -515,6 +523,8 @@ class _SalesPageState extends ConsumerState<SalesPage> {
 
   Widget _buildCartPanel(AsyncValue<List<SalesClient>> clientsAsync) {
     final isReturnMode = ref.watch(posModeProvider) == PosMode.returnMode;
+    final settings = ref.watch(appSettingsProvider).valueOrNull;
+    final picksSeller = settings?.empPickSellerDuringSale ?? false;
     // Suscribe el saldo a favor del cliente elegido; los getters lo leen.
     final clientId = _clientId;
     final creditAvailable = clientId == null || isReturnMode
@@ -607,6 +617,23 @@ class _SalesPageState extends ConsumerState<SalesPage> {
                   loading: () => const LinearProgressIndicator(),
                   error: (_, _) => const Text('Error al cargar clientes'),
                 ),
+                if (!isReturnMode && picksSeller) ...[
+                  const SizedBox(height: 8),
+                  ref.watch(branchSellersProvider).when(
+                        data: (sellers) => SellerPicker(
+                          sellers: sellers,
+                          selectedId: _effectiveSellerId(),
+                          isRequired: settings?.empSellerRequired ?? false,
+                          onChanged: (id) {
+                            setState(() => _sellerId = id);
+                            _persistDraft();
+                          },
+                        ),
+                        loading: () => const LinearProgressIndicator(),
+                        error: (_, _) =>
+                            const Text('Error al cargar los vendedores'),
+                      ),
+                ],
                 if (creditAvailable > 0) ...[
                   const SizedBox(height: 8),
                   _CreditBalanceBar(
@@ -1589,11 +1616,40 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       _returnOriginalSaleId = null;
       _returnOriginalSaleNumber = null;
       _returnOriginalImeis.clear();
+      _sellerId = null;
       _saleNumberController.clear();
       _searchController.clear();
       ref.read(salesSearchProvider.notifier).state = '';
     });
     _persistDraft();
+  }
+
+  /// Vendedor de la venta en curso: el elegido a mano o, si no se tocó, el
+  /// de "Vendedor por defecto". Null si el negocio no elige vendedores
+  /// (`emp_pick_seller_during_sale` apagado): la venta queda del cajero.
+  String? _effectiveSellerId() {
+    final settings = ref.read(appSettingsProvider).valueOrNull;
+    if (settings == null || !settings.empPickSellerDuringSale) return null;
+    if (_sellerId != null) return _sellerId;
+    return defaultSellerId(
+      mode: settings.empDefaultSeller,
+      sellers: ref.read(branchSellersProvider).valueOrNull ?? const [],
+      currentUserId: ref.read(supabaseClientProvider).auth.currentUser?.id,
+      lastUsedId: readLastSeller(),
+    );
+  }
+
+  /// "El vendedor es requerido en la venta": sin vendedor no se cobra.
+  bool _assertSeller() {
+    final settings = ref.read(appSettingsProvider).valueOrNull;
+    if (settings == null ||
+        !settings.empPickSellerDuringSale ||
+        !settings.empSellerRequired ||
+        _effectiveSellerId() != null) {
+      return true;
+    }
+    AppSnackBar.error(context, 'Elige el vendedor de la venta.');
+    return false;
   }
 
   /// Guarda el carrito como una cuenta PENDIENTE (cuenta abierta). Reserva el
@@ -1702,6 +1758,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
   Future<void> _onCompletePressed() async {
     if (_cart.isEmpty) return;
     if (!_assertFiscalClient()) return;
+    if (!_assertSeller()) return;
     // El cobro de contado se resuelve entero dentro del cuadro: cobra y ahí
     // mismo muestra la factura para imprimir. Solo el crédito sale de vuelta,
     // porque antes de registrarlo hay que preguntar el plazo.
@@ -1714,6 +1771,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
         total: _cartTotal,
         creditApplied: _creditApplied,
         cardSurchargeRate: settings?.cardSurchargeRate ?? 0,
+        defaultMethod: settings?.paymentMethodDefault ?? 'cash',
         draftFor: printAfterSale ? _draftPrintJob : null,
         onCheckout: (payments, cardSurcharge) => _checkout(
           asCredit: false,
@@ -1743,6 +1801,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
         notes: _notesController.text.trim(),
         cashSessionId: ref.read(activeCashSessionIdProvider),
         invoiceDetails: _invoiceDetails,
+        sellerId: _effectiveSellerId(),
       );
     } catch (_) {
       return null;
@@ -1931,6 +1990,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       final paySum = pays.fold<double>(0, (s, p) => s + p.amount);
       final change = paySum - saleTotal;
       final saleClientId = _clientId;
+      final sellerId = _effectiveSellerId();
       final result = await repo.checkoutSale(
         SaleCheckoutInput(
           items: items,
@@ -1951,9 +2011,11 @@ class _SalesPageState extends ConsumerState<SalesPage> {
           // éxito, _clearCart() limpia _reopenedHeldSaleId.
           holdSaleIdToComplete: _reopenedHeldSaleId,
           invoiceDetails: _invoiceDetails,
+          sellerId: sellerId,
         ),
       );
 
+      if (sellerId != null) rememberLastSeller(sellerId);
       _clearCart();
       ref.invalidate(salesProductsProvider);
       // Panel, caja e historial al día en esta misma pestaña aunque el
@@ -2635,9 +2697,14 @@ class _PaymentDialog extends StatefulWidget {
     this.creditApplied = 0,
     this.cardSurchargeRate = 0,
     this.draftFor,
+    this.defaultMethod = 'cash',
   });
 
   final double total;
+
+  /// Método con que arranca el primer pago ("Método de pago por defecto" de
+  /// Configuración). Uno que el cuadro no ofrece cae a Efectivo.
+  final String defaultMethod;
 
   /// Parte del total que se paga con el saldo a favor del cliente. Viaja como
   /// una línea de pago `credit_note`; los demás métodos cubren el resto.
@@ -2696,8 +2763,11 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   @override
   void initState() {
     super.initState();
+    final first = _methods.any((m) => m.key == widget.defaultMethod)
+        ? widget.defaultMethod
+        : 'cash';
     _lines
-      ..add(_PayLine(method: 'cash'))
+      ..add(_PayLine(method: first))
       ..add(_PayLine(method: 'cash'));
     _sync();
     _draft = widget.draftFor?.call(0);

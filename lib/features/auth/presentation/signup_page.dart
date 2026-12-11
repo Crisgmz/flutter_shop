@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/theme/tokens.dart';
 import 'auth_providers.dart';
 import '../../../core/config/env.dart';
 
@@ -96,7 +97,7 @@ class _SignupPageState extends ConsumerState<SignupPage> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF0D5BD7), Color(0xFF084AA8)],
+            colors: [AppTokens.authBlue, AppTokens.authBlueDark],
           ),
         ),
         child: Center(

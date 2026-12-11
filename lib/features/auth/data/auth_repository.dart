@@ -81,6 +81,30 @@ class AuthRepository {
     );
   }
 
+  /// Manda el correo de "Olvidé mi contraseña". La plantilla del servidor
+  /// (`web/correo/recuperar-clave.html`) arma el enlace con [redirectTo]
+  /// (el origen de esta app) + `/#/restablecer-clave?token_hash=...`.
+  /// Si el correo no tiene cuenta, el servidor responde igual (no lo revela).
+  Future<void> sendPasswordReset({
+    required String email,
+    String? redirectTo,
+  }) async {
+    await _client.auth.resetPasswordForEmail(email, redirectTo: redirectTo);
+  }
+
+  /// Canjea el enlace del correo por la sesión del dueño de la cuenta. Sirve
+  /// una sola vez y en cualquier navegador (no depende de dónde se pidió).
+  Future<void> verifyPasswordReset(String tokenHash) async {
+    await _client.auth.verifyOTP(
+      type: OtpType.recovery,
+      tokenHash: tokenHash,
+    );
+  }
+
+  Future<void> updatePassword(String password) async {
+    await _client.auth.updateUser(UserAttributes(password: password));
+  }
+
   Future<void> signOut() async {
     await _client.auth.signOut();
   }

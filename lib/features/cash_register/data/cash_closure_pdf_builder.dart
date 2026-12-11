@@ -69,6 +69,7 @@ class CashClosurePdfBuilder {
     final baseFont = isNarrow ? 8.0 : 9.0;
     final titleFont = isNarrow ? 10.0 : 12.0;
     final emphasizedFont = isNarrow ? 9.5 : 11.0;
+    final detailFont = isNarrow ? baseFont - 1 : baseFont;
 
     final expectedCash =
         metrics.expectedCashFromOpening(session.openingAmount);
@@ -121,6 +122,9 @@ class CashClosurePdfBuilder {
           ),
         ),
         _divider(),
+        if (report.registerName case final caja?
+            when caja.trim().isNotEmpty)
+          _kv('Caja:', caja.trim(), baseFont: baseFont),
         _kv('Sesion:', session.id.substring(0, 8).toUpperCase(),
             baseFont: baseFont),
         _kv('Estado:', session.isOpen ? 'Abierta' : 'Cerrada',
@@ -202,6 +206,49 @@ class CashClosurePdfBuilder {
             ),
             _kv('  Ingreso efectivo', money(c.cashIncome), baseFont: baseFont),
           ],
+        ],
+        // Cada venta del turno con su hora y forma de pago, el resumen por
+        // método y el total (= "Total de venta"), como el modelo que mandó el
+        // cliente. Va con el cuadre: con la lista se saca el esperado.
+        if (includeReconciliation && metrics.sales.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          _divider(),
+          pw.Center(
+            child: pw.Text(
+              'DETALLE DE VENTAS DEL DIA',
+              style: pw.TextStyle(
+                fontSize: baseFont,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+          ),
+          pw.SizedBox(height: 2),
+          _salesDetail(metrics.sales, baseFont: detailFont, isNarrow: isNarrow),
+          _divider(),
+          pw.Center(
+            child: pw.Text(
+              isNarrow ? 'RESUMEN POR METODO' : 'RESUMEN POR METODO DE PAGO',
+              style: pw.TextStyle(
+                fontSize: baseFont,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+          ),
+          for (final entry in salesTotalsByMethod(metrics.sales).entries)
+            _kv(
+              paymentMethodLabel(entry.key),
+              moneyPlain(entry.value),
+              baseFont: baseFont,
+            ),
+          _kv('Cantidad de ventas', qty(metrics.sales.length),
+              baseFont: baseFont),
+          _divider(),
+          _kv(
+            'TOTAL DEL DIA',
+            moneyPlain(metrics.sales.fold<double>(0, (s, v) => s + v.total)),
+            baseFont: emphasizedFont,
+            bold: true,
+          ),
         ],
         if (includeReconciliation && movements.isNotEmpty) ...[
           pw.SizedBox(height: 4),
@@ -482,6 +529,98 @@ class CashClosurePdfBuilder {
           ),
         ],
       ),
+    );
+  }
+
+  /// Detalle de ventas: Hora · Factura · Metodo · Monto.
+  ///
+  /// En 80mm es una tabla: hora, factura y monto a su ancho y el metodo con
+  /// el resto, asi las columnas quedan alineadas y nada se parte. En 58mm
+  /// las cuatro columnas no caben ("06:00 / PM", "FA-00010 / 1"): cada venta
+  /// va en dos renglones, factura y monto arriba, hora y metodo abajo.
+  pw.Widget _salesDetail(
+    List<CashSessionSale> sales, {
+    required double baseFont,
+    required bool isNarrow,
+  }) {
+    final style = pw.TextStyle(fontSize: baseFont);
+    final bold = style.copyWith(fontWeight: pw.FontWeight.bold);
+    String time(CashSessionSale sale) =>
+        sale.soldAt == null ? '' : formatTime(sale.soldAt);
+
+    if (isNarrow) {
+      pw.Widget line(String left, String right, pw.TextStyle st) => pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(child: pw.Text(left, style: st)),
+              pw.Text(right, style: st),
+            ],
+          );
+      return pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: [
+          line('Factura', 'Monto', bold),
+          pw.Text('Hora - Metodo', style: bold),
+          for (final sale in sales)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(top: 2),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                children: [
+                  line(sale.saleNumber, moneyPlain(sale.total), style),
+                  pw.Text(
+                    [time(sale), sale.methodLabel]
+                        .where((part) => part.isNotEmpty)
+                        .join(' - '),
+                    style: style,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+
+    pw.Widget cell(String text, pw.TextStyle st, {bool right = false}) =>
+        pw.Padding(
+          padding: pw.EdgeInsets.only(
+            left: right ? 3 : 0,
+            right: right ? 0 : 3,
+            top: 0.5,
+            bottom: 0.5,
+          ),
+          child: pw.Text(
+            text,
+            style: st,
+            textAlign: right ? pw.TextAlign.right : pw.TextAlign.left,
+          ),
+        );
+    return pw.Table(
+      columnWidths: const {
+        0: pw.IntrinsicColumnWidth(),
+        1: pw.IntrinsicColumnWidth(),
+        2: pw.FlexColumnWidth(),
+        3: pw.IntrinsicColumnWidth(),
+      },
+      children: [
+        pw.TableRow(
+          children: [
+            cell('Hora', bold),
+            cell('Factura', bold),
+            cell('Metodo', bold),
+            cell('Monto', bold, right: true),
+          ],
+        ),
+        for (final sale in sales)
+          pw.TableRow(
+            children: [
+              cell(time(sale), style),
+              cell(sale.saleNumber, style),
+              cell(sale.methodLabel, style),
+              cell(moneyPlain(sale.total), style, right: true),
+            ],
+          ),
+      ],
     );
   }
 

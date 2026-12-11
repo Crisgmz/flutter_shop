@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/tokens.dart';
 import '../data/saved_login_emails.dart';
 import 'auth_providers.dart';
+import 'forgot_password_dialog.dart';
 import '../../../core/config/env.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
@@ -105,6 +106,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     }
   }
 
+  void _onForgotPassword() {
+    showDialog<void>(
+      context: context,
+      builder: (_) =>
+          ForgotPasswordDialog(initialEmail: _emailController.text.trim()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -113,7 +122,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF0D5BD7), Color(0xFF084AA8)],
+            colors: [AppTokens.authBlue, AppTokens.authBlueDark],
           ),
         ),
         child: Center(
@@ -136,7 +145,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             .headlineSmall
                             ?.copyWith(
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF0D5BD7),
+                              color: AppTokens.authBlue,
                               letterSpacing: 0.5,
                             ),
                       ),
@@ -244,7 +253,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           return null;
                         },
                       ),
-                      const SizedBox(height: 20),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _isLoading ? null : _onForgotPassword,
+                          child: const Text('¿Olvidaste tu contraseña?'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       FilledButton(
                         onPressed: _isLoading ? null : _onLogin,
                         child: _isLoading

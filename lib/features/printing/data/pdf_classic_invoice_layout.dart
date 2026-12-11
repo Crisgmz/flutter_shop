@@ -227,12 +227,18 @@ class ClassicInvoiceLayout {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               _label(label),
-              pw.Text(
-                value,
-                style: pw.TextStyle(
-                  fontSize: 9,
-                  color: _ink,
-                  fontWeight: bold ? pw.FontWeight.bold : null,
+              pw.SizedBox(width: 6),
+              // Flexible: un nombre de vendedor largo baja de renglón en vez
+              // de salirse del cuadro de 178 pt.
+              pw.Flexible(
+                child: pw.Text(
+                  value,
+                  textAlign: pw.TextAlign.right,
+                  style: pw.TextStyle(
+                    fontSize: 9,
+                    color: _ink,
+                    fontWeight: bold ? pw.FontWeight.bold : null,
+                  ),
                 ),
               ),
             ],
@@ -279,6 +285,8 @@ class ClassicInvoiceLayout {
                 if (data.ncfValidUntil != null)
                   row('Válida hasta', formatDate(data.ncfValidUntil)),
                 row('Fecha', formatDate(data.issuedAt)),
+                if (_has(data.cashierName))
+                  row('Vendedor', data.cashierName!),
               ],
             ),
           ),
@@ -486,8 +494,10 @@ class ClassicInvoiceLayout {
     final rows = <pw.Widget>[];
     for (var i = 0; i < data.items.length; i++) {
       final item = data.items[i];
+      final code = item.sku?.trim() ?? '';
       final description = [
         item.descriptionTitle,
+        if (data.showItemCode && code.isNotEmpty) 'Cód: $code',
         if (item.imeis.isNotEmpty) 'IMEI: ${item.imeis.join(', ')}',
       ].join('\n');
       rows.add(row([

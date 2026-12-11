@@ -41,6 +41,8 @@ class SalePrintSource {
     this.priceTierLabel,
     this.changeAmount,
     this.showBarcode = true,
+    this.receiptTextSize = 'small',
+    this.showItemCode = false,
     this.showItbis = true,
     this.logoOnLeft = true,
     this.qrBytes,
@@ -58,6 +60,10 @@ class SalePrintSource {
 
   /// Factura A4 clásica (`app_settings.invoice_a4_style`) y sus datos.
   final bool classicA4;
+
+  /// Ver [PrintDocumentData.receiptTextSize] y [PrintDocumentData.showItemCode].
+  final String receiptTextSize;
+  final bool showItemCode;
   final String? companyTagline;
   final List<int>? stampBytes;
   final String? invoiceProject;
@@ -268,6 +274,8 @@ class SalePrintDocumentAdapter {
       priceTierLabel: _nullIfBlank(source.priceTierLabel),
       changeAmount: source.changeAmount,
       showBarcode: source.showBarcode,
+      receiptTextSize: source.receiptTextSize,
+      showItemCode: source.showItemCode,
       receiptTypeLabel: _receiptTypeLabel(source.receiptType),
       paymentTermsLabel: isPending
           ? 'CUENTA GUARDADA'

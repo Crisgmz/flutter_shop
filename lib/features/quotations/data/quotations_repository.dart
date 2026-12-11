@@ -640,7 +640,10 @@ class QuotationsRepository implements QuotationsRepositoryContract {
       validUntil:
           DateTime.tryParse(quote['valid_until']?.toString() ?? '') ??
           DateTime.now(),
-      branchName: (branch['name'] ?? 'Sucursal').toString(),
+      branchName: documentBusinessName(
+        companyName: settings['company_name'],
+        branchName: branch['name'],
+      ),
       branchAddress: _firstNonEmpty([
         settings['company_address'],
         branch['address'],

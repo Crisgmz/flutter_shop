@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../../core/theme/tokens.dart';
 import '../../../shared/formatters/formatters.dart';
@@ -29,6 +28,12 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../../../core/config/env.dart';
+
+/// Qué pasa al eliminar un producto con historial (migración 117).
+const _archiveNote =
+    'Si tiene ventas, compras o movimientos, se archiva: sale del '
+    'inventario y del POS, pero sus facturas y compras se conservan y su '
+    'código queda libre para otro producto.';
 
 class InventoryPage extends ConsumerStatefulWidget {
   const InventoryPage({super.key});
@@ -477,8 +482,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
         title: const Text('Eliminar productos'),
         content: Text(
           '¿Eliminar ${selected.length} producto(s) seleccionado(s)?\n\n'
-          'Los que tengan ventas o compras registradas no se podrán borrar '
-          'y se desactivarán en su lugar.',
+          '$_archiveNote',
         ),
         actions: [
           TextButton(
@@ -497,26 +501,15 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
 
     final repository = ref.read(inventoryRepositoryProvider);
     var deleted = 0;
-    var deactivated = 0;
+    var archived = 0;
     var failed = 0;
     for (final product in selected) {
       try {
-        await repository.deleteProduct(product.id);
-        deleted++;
-      } on PostgrestException catch (e) {
-        // FK violation = tiene ventas/compras → soft-delete.
-        if (e.code == '23503') {
-          try {
-            await repository.setProductActive(
-              productId: product.id,
-              isActive: false,
-            );
-            deactivated++;
-          } catch (_) {
-            failed++;
-          }
-        } else {
-          failed++;
+        switch (await repository.removeProduct(product.id)) {
+          case ProductRemoval.deleted:
+            deleted++;
+          case ProductRemoval.archived:
+            archived++;
         }
       } catch (_) {
         failed++;
@@ -529,7 +522,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     ref.invalidate(inventoryProductsProvider);
     final parts = <String>[
       if (deleted > 0) '$deleted eliminado(s)',
-      if (deactivated > 0) '$deactivated desactivado(s)',
+      if (archived > 0) '$archived archivado(s) por tener historial',
       if (failed > 0) '$failed con error',
     ];
     ScaffoldMessenger.of(context).showSnackBar(
@@ -547,10 +540,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('Eliminar producto'),
         content: Text(
-          '¿Eliminar "${product.name}"?\n\n'
-          'Si el producto tiene ventas o compras registradas, no se podrá '
-          'borrar y se desactivará en su lugar (queda fuera del POS y de '
-          'las listas activas).',
+          '¿Eliminar "${product.name}"?\n\n$_archiveNote',
         ),
         actions: [
           TextButton(
@@ -567,44 +557,21 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     );
     if (confirmed != true || !mounted) return;
 
-    final repository = ref.read(inventoryRepositoryProvider);
     try {
-      await repository.deleteProduct(product.id);
+      final result =
+          await ref.read(inventoryRepositoryProvider).removeProduct(product.id);
       if (!mounted) return;
       ref.invalidate(inventoryProductsProvider);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Producto "${product.name}" eliminado')),
+        SnackBar(
+          content: Text(
+            result == ProductRemoval.deleted
+                ? 'Producto "${product.name}" eliminado.'
+                : 'Producto "${product.name}" eliminado del inventario. '
+                    'Sus ventas y compras se conservan.',
+          ),
+        ),
       );
-    } on PostgrestException catch (e) {
-      // Foreign key violation = el producto tiene ventas/compras. Caemos a
-      // soft-delete y avisamos por qué.
-      if (e.code == '23503') {
-        try {
-          await repository.setProductActive(
-            productId: product.id,
-            isActive: false,
-          );
-          if (!mounted) return;
-          ref.invalidate(inventoryProductsProvider);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Tenía ventas/compras vinculadas. Se desactivó en su lugar.',
-              ),
-            ),
-          );
-        } catch (innerError) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('No se pudo desactivar: $innerError')),
-          );
-        }
-      } else {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo eliminar: ${e.message}')),
-        );
-      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

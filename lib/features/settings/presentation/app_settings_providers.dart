@@ -102,10 +102,6 @@ final prefixCreditNoteProvider = Provider<String>((ref) {
   return _withSettings(ref, (s) => s.prefixCreditNote, fallback: 'NC');
 });
 
-final disableQuickSaleProvider = Provider<bool>((ref) {
-  return _withSettings(ref, (s) => s.saleDisableQuickSale, fallback: false);
-});
-
 final printAfterSaleProvider = Provider<bool>((ref) {
   return _withSettings(ref, (s) => s.receiptPrintAfterSale, fallback: true);
 });

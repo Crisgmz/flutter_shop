@@ -68,7 +68,10 @@ void main() {
     );
 
     expect(page.rows, hasLength(1));
+    // Una consulta de 1 fila confirma que existe y luego se trae la página:
+    // las dos exactas, ninguna parcial.
     expect(_historyOrs(requests), [
+      '(doc_number.eq.FA-014294,ncf.eq.FA-014294)',
       '(doc_number.eq.FA-014294,ncf.eq.FA-014294)',
     ]);
     expect(_searchedImei(requests), isFalse);
@@ -81,6 +84,7 @@ void main() {
       filter: const SalesHistoryFilter(search: 'b0200001271'),
     );
     expect(_historyOrs(requests), [
+      '(doc_number.eq.B0200001271,ncf.eq.B0200001271)',
       '(doc_number.eq.B0200001271,ncf.eq.B0200001271)',
     ]);
     expect(_searchedImei(requests), isFalse);

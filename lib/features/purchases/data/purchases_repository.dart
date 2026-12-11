@@ -679,7 +679,7 @@ class PurchasesRepository {
         : Map<String, dynamic>.from(branchRows.first as Map);
 
     final settingsRows =
-        await _client.from('app_settings').select('company_tax_id, invoice_logo_position').limit(1);
+        await _client.from('app_settings').select('company_name, company_tax_id, invoice_logo_position').limit(1);
     final settings = settingsRows.isEmpty
         ? const <String, dynamic>{}
         : Map<String, dynamic>.from(settingsRows.first as Map);
@@ -689,7 +689,10 @@ class PurchasesRepository {
       documentNumber: detail.purchaseNumber ?? detail.id,
       issuedAt: detail.purchaseDate,
       branch: PrintBranchIdentity(
-        name: (branch['name'] ?? 'Sucursal').toString(),
+        name: documentBusinessName(
+          companyName: settings['company_name'],
+          branchName: branch['name'],
+        ),
         address: branch['address']?.toString(),
         phone: branch['phone']?.toString(),
         taxId: settings['company_tax_id']?.toString(),

@@ -135,7 +135,9 @@ class SuppliersRepository {
         .toList(growable: false);
   }
 
-  Future<void> saveSupplier(SupplierInput input) async {
+  /// Crea o actualiza y devuelve el id del proveedor (Nueva compra lo usa
+  /// para dejar seleccionado el que se acaba de crear).
+  Future<String> saveSupplier(SupplierInput input) async {
     final branchId = await _currentBranchId();
     if (branchId == null) {
       throw Exception('No hay sucursal asignada para este usuario.');
@@ -163,8 +165,12 @@ class SuppliersRepository {
 
     if (input.id == null) {
       payload['branch_id'] = branchId;
-      await _client.from('suppliers').insert(payload);
-      return;
+      final row = await _client
+          .from('suppliers')
+          .insert(payload)
+          .select('id')
+          .single();
+      return row['id'].toString();
     }
 
     await _client
@@ -172,6 +178,7 @@ class SuppliersRepository {
         .update(payload)
         .eq('id', input.id!)
         .eq('branch_id', branchId);
+    return input.id!;
   }
 
   Future<void> setSupplierActive({

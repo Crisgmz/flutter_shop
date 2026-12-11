@@ -42,6 +42,13 @@ class AppSettings {
   String? get companySignatoryTitle => _strOrNull('company_signatory_title');
   String? get invoiceObservation => _strOrNull('invoice_observation');
 
+  /// Quién recibe el PDF de cada cierre de caja (migración 116). Vacío = no
+  /// se manda. Mismo criterio que `parseRecipients` de la función
+  /// `send-cash-closure`, que es la que manda de verdad.
+  List<String> get cashClosureEmails => parseEmailList(
+        _strOrNull('cash_closure_emails'),
+      );
+
   /// Si false, nunca se muestra el ITBIS en factura/cotización (aunque los
   /// productos tengan tasa). Default true.
   bool get invoiceShowItbis => _bool('invoice_show_itbis', true);
@@ -376,14 +383,13 @@ class AppSettingsAuditEntry {
   final String? changedBy;
 }
 
-/// Identificadores de las 7 secciones del PRD 06 (orden de UI).
+/// Identificadores de las 6 secciones del PRD 06 (orden de UI).
 enum AppSettingsSection {
   companyInfo,
   inventory,
   employee,
   taxCurrency,
   salesReceipt,
-  suspendedSales,
   application;
 
   String get title {
@@ -398,8 +404,6 @@ enum AppSettingsSection {
         return 'Impuestos y moneda';
       case AppSettingsSection.salesReceipt:
         return 'Ventas y recibo';
-      case AppSettingsSection.suspendedSales:
-        return 'Cuentas abiertas';
       case AppSettingsSection.application:
         return 'Configuración de la aplicación';
     }
@@ -412,15 +416,25 @@ enum AppSettingsSection {
       case AppSettingsSection.inventory:
         return 'Comportamiento de productos y validaciones de stock.';
       case AppSettingsSection.employee:
-        return 'Vendedor por defecto, comisiones, control horario.';
+        return 'Vendedor en la venta y comisiones.';
       case AppSettingsSection.taxCurrency:
         return 'ITBIS, símbolo de moneda y denominaciones para arqueo.';
       case AppSettingsSection.salesReceipt:
-        return 'Recibo, prefijos, métodos de pago y políticas de venta.';
-      case AppSettingsSection.suspendedSales:
-        return 'Cuentas en curso y su comportamiento al suspender.';
+        return 'Recibo, crédito, prefijos y métodos de pago.';
       case AppSettingsSection.application:
-        return 'Idioma, formatos, paginación y opciones generales.';
+        return 'Formato de fecha y hora.';
     }
   }
+}
+
+/// Correos separados por coma, punto y coma o espacios → válidos, en
+/// minúscula, sin repetir y máximo 5 (igual que la función del servidor).
+List<String> parseEmailList(String? raw) {
+  final valid = RegExp(r'^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$');
+  final seen = <String>{};
+  for (final part in (raw ?? '').split(RegExp(r'[\s,;]+'))) {
+    final email = part.trim().toLowerCase();
+    if (valid.hasMatch(email)) seen.add(email);
+  }
+  return seen.take(5).toList(growable: false);
 }

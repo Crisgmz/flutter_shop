@@ -19,9 +19,11 @@ void main() {
     bool? isService,
     bool? secondIsService,
     bool withImei = false,
+    String? cashierName,
   }) {
     return PrintDocumentData(
       logoOnLeft: logoOnLeft,
+      cashierName: cashierName,
       documentType: PrintDocumentType.fiscalInvoice,
       documentNumber: 'FA-000005',
       issuedAt: DateTime(2026, 8, 19),
@@ -83,6 +85,16 @@ void main() {
             await const PdfReceiptBuilder().buildBytes(buildDocument(logoOnLeft: left));
         expect(bytes.length, greaterThan(1000));
       }
+    });
+
+    test('A4 se genera con el vendedor', () async {
+      final bytes = await const PdfReceiptBuilder()
+          .buildBytes(buildDocument(cashierName: 'Glenys Tejeda Torres'));
+      expect(bytes.length, greaterThan(1000));
+
+      // Para revisarlo a ojo: A4_PDF_OUT=/ruta/factura.pdf flutter test …
+      final out = Platform.environment['A4_PDF_OUT'];
+      if (out != null && out.isNotEmpty) File(out).writeAsBytesSync(bytes);
     });
 
     test('A4 se genera con los IMEIs de la línea', () async {

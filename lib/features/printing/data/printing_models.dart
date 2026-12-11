@@ -102,6 +102,20 @@ class PrintRoute {
   final bool isActive;
 }
 
+/// Nombre del negocio en el encabezado de los documentos (factura, ticket,
+/// cotización, recibos, estado de cuenta): el "Nombre de la compañía" de
+/// Configuración global. Si está vacío, el de la sucursal, como antes.
+///
+/// Paso 6 del lote del 11 dic: el cliente cambiaba el nombre de la compañía
+/// y la factura seguía con el de la sucursal (`branches.name`).
+String documentBusinessName({Object? companyName, Object? branchName}) {
+  for (final value in [companyName, branchName]) {
+    final text = value?.toString().trim() ?? '';
+    if (text.isNotEmpty) return text;
+  }
+  return 'Sucursal';
+}
+
 class PrintBranchIdentity {
   const PrintBranchIdentity({
     required this.name,
@@ -325,6 +339,8 @@ class PrintDocumentData {
     this.cashRegisterName,
     this.changeAmount,
     this.showBarcode = true,
+    this.receiptTextSize = 'small',
+    this.showItemCode = false,
     this.paymentTermsLabel,
     this.observation,
     this.showTax = true,
@@ -379,6 +395,15 @@ class PrintDocumentData {
 
   /// Si false, no se imprime el código de barras al final del recibo.
   final bool showBarcode;
+
+  /// "Tamaño del texto del recibo" (`app_settings.receipt_text_size`):
+  /// `small` (el de siempre), `normal` o `large`. Solo el ticket térmico.
+  final String receiptTextSize;
+
+  /// "Mostrar id del artículo en el recibo"
+  /// (`app_settings.receipt_show_item_id`): el código de cada línea
+  /// ([PrintDocumentItem.sku]) debajo del nombre.
+  final bool showItemCode;
 
   /// Etiqueta de "Forma de pago" (ej. "CONTADO", "CRÉDITO"). Factura/cotización.
   final String? paymentTermsLabel;

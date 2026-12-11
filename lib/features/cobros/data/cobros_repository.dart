@@ -552,7 +552,10 @@ class CobrosRepository {
       documentNumber: saleNumber,
       issuedAt: paidAt,
       branch: PrintBranchIdentity(
-        name: (branch['name'] ?? 'Sucursal').toString(),
+        name: documentBusinessName(
+          companyName: settings['company_name'],
+          branchName: branch['name'],
+        ),
         address: _firstNonEmpty([
           settings['company_address'],
           branch['address'],

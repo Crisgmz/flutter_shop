@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/io/storage_image_loader.dart';
+import 'printing_models.dart';
 
 /// De qué lado está la deuda: el cliente nos debe (cuentas por cobrar) o le
 /// debemos al proveedor (cuentas por pagar).
@@ -199,8 +200,9 @@ bool isWithinStatementDays(DateTime when, DateTime? from, DateTime? to) {
   return true;
 }
 
-/// Encabezado del emisor, igual al de la factura: nombre de la sucursal y,
-/// de Configuración, dirección, teléfono, correo, RNC y logo.
+/// Encabezado del emisor, igual al de la factura: nombre de la compañía
+/// ([documentBusinessName]) y, de Configuración, dirección, teléfono, correo,
+/// RNC y logo.
 Future<StatementIssuer> loadStatementIssuer(
   SupabaseClient client,
   String branchId,
@@ -222,7 +224,10 @@ Future<StatementIssuer> loadStatementIssuer(
     settings['company_logo_url']?.toString(),
   );
   return StatementIssuer(
-    name: _firstNonEmpty([branch['name']]) ?? 'Sucursal',
+    name: documentBusinessName(
+      companyName: settings['company_name'],
+      branchName: branch['name'],
+    ),
     address: _firstNonEmpty([settings['company_address'], branch['address']]),
     phone: _firstNonEmpty([settings['company_phone'], branch['phone']]),
     email: _firstNonEmpty([settings['company_email']]),

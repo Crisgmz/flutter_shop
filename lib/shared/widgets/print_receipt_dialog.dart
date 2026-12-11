@@ -255,6 +255,24 @@ class _ThermalPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = document;
     final customer = d.customer;
+    // "Tamaño del texto del recibo": el mismo factor que el ticket impreso,
+    // sobre toda la vista previa. Se multiplica por la escala de texto del
+    // sistema (medida en el tamaño base de la vista previa) para no pisarla.
+    final textScale = thermalTextScale(d.receiptTextSize);
+    final systemScale = MediaQuery.textScalerOf(context).scale(10.5) / 10.5;
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(systemScale * textScale),
+      ),
+      child: _paper(d, customer, textScale),
+    );
+  }
+
+  Widget _paper(
+    PrintDocumentData d,
+    PrintParty? customer,
+    double textScale,
+  ) {
     return Container(
       color: _kPaperBg,
       child: SingleChildScrollView(
@@ -364,11 +382,11 @@ class _ThermalPreview extends StatelessWidget {
                 ],
 
                 // Tabla items
-                _itemsTable(d),
+                if (textScale > 1) _stackedItems(d) else _itemsTable(d),
                 const SizedBox(height: 10),
 
                 // Totales
-                _totals(d),
+                _totals(d, valueWidth: 90 * textScale),
 
                 if (_hasText(d.notes)) ...[
                   const SizedBox(height: 8),
@@ -466,46 +484,151 @@ class _ThermalPreview extends StatelessWidget {
     );
   }
 
+  /// Columnas de la tabla de artículos. Cada artículo es su propia tabla con
+  /// estas medidas (alineadas de arriba abajo), y debajo van el código y los
+  /// IMEIs a todo lo ancho, igual que en el ticket impreso.
+  static const _itemColumns = <int, TableColumnWidth>{
+    0: FlexColumnWidth(5),
+    1: FixedColumnWidth(56),
+    2: FixedColumnWidth(38),
+    3: FixedColumnWidth(60),
+  };
+
   Widget _itemsTable(PrintDocumentData d) {
-    return Table(
-      columnWidths: const {
-        0: FlexColumnWidth(5),
-        1: FixedColumnWidth(56),
-        2: FixedColumnWidth(38),
-        3: FixedColumnWidth(60),
-      },
-      defaultVerticalAlignment: TableCellVerticalAlignment.top,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TableRow(
+        Table(
+          columnWidths: _itemColumns,
+          children: [
+            TableRow(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Colors.grey.shade400, width: 0.6),
+                ),
+              ),
+              children: const [
+                _Cell('Nombre', style: _monoBold),
+                _Cell(
+                  'Precio',
+                  style: _monoBold,
+                  align: Alignment.centerRight,
+                  fit: true,
+                ),
+                _Cell(
+                  'Cant.',
+                  style: _monoBold,
+                  align: Alignment.center,
+                  fit: true,
+                ),
+                _Cell(
+                  'Total',
+                  style: _monoBold,
+                  align: Alignment.centerRight,
+                  fit: true,
+                ),
+              ],
+            ),
+          ],
+        ),
+        for (final item in d.items) ...[
+          Table(
+            columnWidths: _itemColumns,
+            defaultVerticalAlignment: TableCellVerticalAlignment.top,
+            children: [
+              TableRow(
+                children: [
+                  _Cell(item.description, style: _mono),
+                  _Cell(
+                    moneyPlain(item.unitPrice),
+                    style: _mono,
+                    align: Alignment.centerRight,
+                    fit: true,
+                  ),
+                  _Cell(
+                    _qtyLabel(item.quantity),
+                    style: _mono,
+                    align: Alignment.center,
+                    fit: true,
+                  ),
+                  _Cell(
+                    moneyPlain(item.lineTotal),
+                    style: _mono,
+                    align: Alignment.centerRight,
+                    fit: true,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (_ThermalItemDetails.applies(item, showCode: d.showItemCode))
+            _ThermalItemDetails(
+              item: item,
+              style: _mono,
+              showCode: d.showItemCode,
+            ),
+        ],
+      ],
+    );
+  }
+
+  /// Artículos en dos renglones (letra normal y grande), como el ticket:
+  ///
+  ///     Nombre del artículo
+  ///     Cód: 7501234567890
+  ///       2 x 150.00                 300.00
+  Widget _stackedItems(PrintDocumentData d) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.only(bottom: 2),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(color: Colors.grey.shade400, width: 0.6),
             ),
           ),
-          children: const [
-            _Cell('Nombre', style: _monoBold),
-            _Cell('Precio', style: _monoBold, align: Alignment.centerRight),
-            _Cell('Cant.', style: _monoBold, align: Alignment.center),
-            _Cell('Total', style: _monoBold, align: Alignment.centerRight),
-          ],
+          child: const Row(
+            children: [
+              Expanded(child: Text('Artículo', style: _monoBold)),
+              Text('Total', style: _monoBold),
+            ],
+          ),
         ),
         for (final item in d.items)
-          TableRow(
-            children: [
-              _ThermalItemCell(item: item, style: _mono),
-              _Cell(moneyPlain(item.unitPrice),
-                  style: _mono, align: Alignment.centerRight),
-              _Cell(_qtyLabel(item.quantity),
-                  style: _mono, align: Alignment.center),
-              _Cell(moneyPlain(item.lineTotal),
-                  style: _mono, align: Alignment.centerRight),
-            ],
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(item.description, style: _mono),
+                if (_ThermalItemDetails.applies(item, showCode: d.showItemCode))
+                  _ThermalItemDetails(
+                    item: item,
+                    style: _mono,
+                    showCode: d.showItemCode,
+                    padding: EdgeInsets.zero,
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '  ${_qtyLabel(item.quantity)} x '
+                        '${moneyPlain(item.unitPrice)}',
+                        style: _mono,
+                      ),
+                    ),
+                    Text(moneyPlain(item.lineTotal), style: _mono),
+                  ],
+                ),
+              ],
+            ),
           ),
       ],
     );
   }
 
-  Widget _totals(PrintDocumentData d) {
+  Widget _totals(PrintDocumentData d, {double valueWidth = 90}) {
     Widget line(String label, String value, {bool bold = false}) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 1),
@@ -515,7 +638,7 @@ class _ThermalPreview extends StatelessWidget {
             Text(label, style: bold ? _monoBold : _mono),
             const SizedBox(width: 12),
             SizedBox(
-              width: 90,
+              width: valueWidth,
               child: Text(
                 value,
                 textAlign: TextAlign.right,
@@ -551,17 +674,34 @@ class _ThermalPreview extends StatelessWidget {
 }
 
 class _Cell extends StatelessWidget {
-  const _Cell(this.text, {required this.style, this.align = Alignment.centerLeft});
+  const _Cell(
+    this.text, {
+    required this.style,
+    this.align = Alignment.centerLeft,
+    this.fit = false,
+  });
 
   final String text;
   final TextStyle style;
   final Alignment align;
 
+  /// Un solo renglón, achicado si no cabe: un monto no se parte.
+  final bool fit;
+
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-      child: Align(alignment: align, child: Text(text, style: style)),
+      child: Align(
+        alignment: align,
+        child: fit && text.trim().isNotEmpty
+            ? FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: align,
+                child: Text(text, style: style, maxLines: 1, softWrap: false),
+              )
+            : Text(text, style: style),
+      ),
     );
   }
 }
@@ -597,26 +737,43 @@ class _ImeiBlock extends StatelessWidget {
   }
 }
 
-/// Celda de nombre del ticket: el artículo y, debajo, sus IMEIs.
-class _ThermalItemCell extends StatelessWidget {
-  const _ThermalItemCell({required this.item, required this.style});
+/// Código ("Mostrar id del artículo") e IMEIs de un artículo, debajo de su
+/// fila y a todo lo ancho: en la columna del nombre se partían a la mitad.
+class _ThermalItemDetails extends StatelessWidget {
+  const _ThermalItemDetails({
+    required this.item,
+    required this.style,
+    required this.showCode,
+    this.padding = const EdgeInsets.fromLTRB(4, 0, 4, 4),
+  });
 
   final PrintDocumentItem item;
   final TextStyle style;
+  final bool showCode;
+  final EdgeInsets padding;
+
+  static String? _code(PrintDocumentItem item, {required bool showCode}) {
+    final sku = item.sku?.trim() ?? '';
+    return showCode && sku.isNotEmpty ? sku : null;
+  }
+
+  static bool applies(PrintDocumentItem item, {required bool showCode}) =>
+      item.imeis.isNotEmpty || _code(item, showCode: showCode) != null;
 
   @override
   Widget build(BuildContext context) {
-    if (item.imeis.isEmpty) return _Cell(item.description, style: style);
+    final code = _code(item, showCode: showCode);
+    final detailStyle = style.copyWith(
+      fontSize: (style.fontSize ?? 10.5) - 0.5,
+    );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(item.description, style: style),
-          _ImeiBlock(
-            imeis: item.imeis,
-            style: style.copyWith(fontSize: (style.fontSize ?? 10.5) - 0.5),
-          ),
+          if (code != null) Text('Cód: $code', style: detailStyle),
+          if (item.imeis.isNotEmpty)
+            _ImeiBlock(imeis: item.imeis, style: detailStyle),
         ],
       ),
     );
@@ -1014,6 +1171,14 @@ class _A4Preview extends StatelessWidget {
               it.descriptionTitle,
               style: const TextStyle(fontSize: 9.5),
             ),
+            if (d.showItemCode && _hasText(it.sku))
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Text(
+                  'Cód: ${it.sku!.trim()}',
+                  style: const TextStyle(fontSize: 8),
+                ),
+              ),
             // Texto extra pegado al nombre: comprobantes viejos, de cuando
             // el IMEI viajaba dentro de la descripción.
             for (final detail in it.descriptionDetails)

@@ -1420,6 +1420,12 @@ class _BranchDialogState extends State<_BranchDialog> {
                   controller: _nameController,
                   decoration: const InputDecoration(
                     labelText: 'Nombre de la sucursal',
+                    // Paso 6: el nombre en facturas y tickets es el de la
+                    // compañía (`documentBusinessName`), no este.
+                    helperText: 'Para identificarla dentro del sistema. En '
+                        'facturas y tickets sale el "Nombre de la compañía" '
+                        'de Configuración global.',
+                    helperMaxLines: 3,
                   ),
                   validator: (value) {
                     if ((value ?? '').trim().isEmpty) {

@@ -27,6 +27,7 @@ void main() {
   PrintDocumentData buildDocument({
     bool classic = true,
     PrintDocumentType type = PrintDocumentType.fiscalInvoice,
+    String? cashierName,
   }) {
     final items = [
       service('Transporte de probetas, manejo, curado y informe', 3, 7000,
@@ -37,6 +38,7 @@ void main() {
     final tax = items.fold<double>(0, (s, i) => s + i.lineTax);
     return PrintDocumentData(
       classicA4: classic,
+      cashierName: cashierName,
       invoiceProject: 'Torre Residencial Los Cerros',
       invoiceLocation: 'Los Cerros de Gurabo, Santiago',
       invoiceConcept: 'Control de calidad del hormigón.',
@@ -96,7 +98,10 @@ void main() {
   });
 
   test('arma el PDF clásico en una página', () async {
-    final bytes = await const PdfReceiptBuilder().buildBytes(buildDocument());
+    // Nombre de vendedor largo: tiene que caber en el cuadro de la derecha.
+    final bytes = await const PdfReceiptBuilder().buildBytes(
+      buildDocument(cashierName: 'María Altagracia Rodríguez de la Cruz'),
+    );
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     expect(
       RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,
