@@ -16,6 +16,7 @@ import '../data/cash_register_repository.dart';
 import 'cash_closure_detail_dialog.dart';
 import 'cash_closure_email.dart';
 import 'cash_register_providers.dart';
+import 'closure_print_dialog.dart';
 
 class CashRegisterPage extends ConsumerStatefulWidget {
   const CashRegisterPage({super.key});
@@ -204,32 +205,20 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
                                         ],
                                         if (!session.isOpen) ...[
                                           const SizedBox(width: 4),
-                                          PopupMenuButton<double>(
-                                            tooltip:
-                                                'Reimprimir cierre',
-                                            onSelected: (widthMm) =>
-                                                _onReprint(
-                                              session,
-                                              widthMm,
+                                          IconButton(
+                                            tooltip: 'Reimprimir cierre',
+                                            onPressed: () =>
+                                                _askReprint(session),
+                                            icon: const Icon(
+                                              Icons.print_outlined,
+                                              size: 18,
                                             ),
-                                            itemBuilder: (_) => const [
-                                              PopupMenuItem<double>(
-                                                value: 58,
-                                                child:
-                                                    Text('Imprimir 58mm'),
-                                              ),
-                                              PopupMenuItem<double>(
-                                                value: 80,
-                                                child:
-                                                    Text('Imprimir 80mm'),
-                                              ),
-                                            ],
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(6),
-                                              child: Icon(
-                                                Icons.print_outlined,
-                                                size: 18,
-                                              ),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
                                             ),
                                           ),
                                         ],
@@ -624,11 +613,21 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
       final session = closed;
       await showDialog<void>(
         context: context,
-        builder: (_) => _ClosedSessionDialog(
-          onPrintClosure: (widthMm) => _onReprint(session, widthMm),
-          onPrintCashCount: input.denominations.isEmpty
+        builder: (_) => ClosurePrintDialog(
+          title: 'Caja cerrada',
+          message: '¿Imprimir el cierre?',
+          closeOnPrint: false,
+          onPrint: (widthMm, withSalesDetail) => _onReprint(
+            session,
+            widthMm,
+            withSalesDetail: withSalesDetail,
+          ),
+          extraAction: input.denominations.isEmpty
               ? null
-              : () => _printCashCount(input),
+              : OutlinedButton(
+                  onPressed: () => _printCashCount(input),
+                  child: const Text('Imprimir desglose'),
+                ),
         ),
       );
     } catch (error) {
@@ -733,10 +732,22 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
   /// ventana de impresión. Los fetches y la generación del PDF ocurren
   /// dentro de `onLayout`, que se ejecuta una vez la ventana ya está
   /// abierta.
+  Future<void> _askReprint(CashSessionEntity session) => showDialog<void>(
+        context: context,
+        builder: (_) => ClosurePrintDialog(
+          onPrint: (widthMm, withSalesDetail) => _onReprint(
+            session,
+            widthMm,
+            withSalesDetail: withSalesDetail,
+          ),
+        ),
+      );
+
   Future<void> _onReprint(
     CashSessionEntity session,
-    double widthMm,
-  ) async {
+    double widthMm, {
+    required bool withSalesDetail,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(cashRegisterRepositoryProvider);
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
@@ -756,6 +767,7 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
             widthMm: widthMm,
             branchName: branchName,
             includeReconciliation: canSeeReconciliation,
+            includeSalesDetail: withSalesDetail,
           );
         },
       );
@@ -1076,72 +1088,6 @@ class _OpenSessionDialogState extends State<_OpenSessionDialog> {
         notes: _notesController.text,
         cashRegisterId: _selectedCajaId,
       ),
-    );
-  }
-}
-
-/// Después de cerrar: imprimir el cierre completo (con el detalle de ventas
-/// del día) o el desglose del efectivo contado. Cada botón imprime en su
-/// propio clic, sin esperas antes: el navegador exige el gesto del usuario
-/// para abrir la ventana de impresión. El cuadro queda abierto para poder
-/// sacar los dos.
-class _ClosedSessionDialog extends StatefulWidget {
-  const _ClosedSessionDialog({
-    required this.onPrintClosure,
-    this.onPrintCashCount,
-  });
-
-  final void Function(double widthMm) onPrintClosure;
-
-  /// Null si el cierre no tiene desglose por denominación.
-  final VoidCallback? onPrintCashCount;
-
-  @override
-  State<_ClosedSessionDialog> createState() => _ClosedSessionDialogState();
-}
-
-class _ClosedSessionDialogState extends State<_ClosedSessionDialog> {
-  double _widthMm = 80;
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Caja cerrada'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '¿Imprimir el cierre con el detalle de ventas del día?',
-          ),
-          const SizedBox(height: AppTokens.s12),
-          SegmentedButton<double>(
-            segments: const [
-              ButtonSegment(value: 80, label: Text('80 mm')),
-              ButtonSegment(value: 58, label: Text('58 mm')),
-            ],
-            selected: {_widthMm},
-            onSelectionChanged: (s) => setState(() => _widthMm = s.first),
-            showSelectedIcon: false,
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Listo'),
-        ),
-        if (widget.onPrintCashCount != null)
-          OutlinedButton(
-            onPressed: widget.onPrintCashCount,
-            child: const Text('Imprimir desglose'),
-          ),
-        FilledButton.icon(
-          onPressed: () => widget.onPrintClosure(_widthMm),
-          icon: const Icon(Icons.print_outlined, size: 18),
-          label: const Text('Imprimir cierre'),
-        ),
-      ],
     );
   }
 }

@@ -319,6 +319,17 @@ class SalesHistoryRepository {
     int to,
   ) async {
     final filter = q.filter;
+    if (q.search == null &&
+        (filter.statuses.isNotEmpty || filter.proformaOnly) &&
+        _filteredRpcAvailable) {
+      try {
+        return await _fetchEntriesFiltered(q, from, to);
+      } on PostgrestException catch (e) {
+        // Sin la migración 121 se lee la vista como antes.
+        if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+        _filteredRpcAvailable = false;
+      }
+    }
     var query = _client
         .from('sales_history_entries')
         .select(
@@ -336,15 +347,7 @@ class SalesHistoryRepository {
     }
     if (filter.to != null) {
       // incluir todo el día
-      final endOfDay = DateTime(
-        filter.to!.year,
-        filter.to!.month,
-        filter.to!.day,
-        23,
-        59,
-        59,
-      );
-      query = query.lte('doc_date', endOfDay.toIso8601String());
+      query = query.lte('doc_date', _endOfDay(filter.to!));
     }
     if (filter.statuses.isNotEmpty) {
       query = query.inFilter('status', filter.statuses);
@@ -365,6 +368,40 @@ class SalesHistoryRepository {
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList(growable: false);
   }
+
+  /// `false` cuando la base no tiene la migración 121.
+  bool _filteredRpcAvailable = true;
+
+  /// Filtro por estado o proformas (sin búsqueda). Por la vista, la RLS
+  /// revisaba el acceso venta por venta antes de poder filtrar el estado:
+  /// "Pendientes" recorría todo el historial y moría por tiempo (57014,
+  /// PROLICOR). La función revisa el acceso una vez (migración 121).
+  Future<List<Map<String, dynamic>>> _fetchEntriesFiltered(
+    _EntriesQuery q,
+    int from,
+    int to,
+  ) async {
+    final filter = q.filter;
+    final rows = await _client.rpc(
+      'sales_history_entries_filtered',
+      params: {
+        'p_branch_id': q.branchId,
+        'p_statuses': filter.statuses.isEmpty ? null : filter.statuses,
+        'p_from': filter.from?.toIso8601String(),
+        'p_to': filter.to == null ? null : _endOfDay(filter.to!),
+        'p_proforma_only': filter.proformaOnly,
+        'p_session_ids': q.sessionIds,
+        'p_offset': from,
+        'p_limit': to - from + 1,
+      },
+    );
+    return (rows as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList(growable: false);
+  }
+
+  static String _endOfDay(DateTime day) =>
+      DateTime(day.year, day.month, day.day, 23, 59, 59).toIso8601String();
 
   /// Completa las filas de la vista con lo que no trae: líneas, cliente,
   /// cajero, caja, ganancia, método de cobro y número de proforma. Todo se

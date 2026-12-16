@@ -9,7 +9,8 @@ import 'package:http/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Cuenta nueva: "Trabajar con IMEI / números de serie" nace prendido.
+/// Cuenta nueva: "Trabajar con IMEI / números de serie" y el selector de
+/// vendedor nacen prendidos.
 void main() {
   (AuthRepository, List<http.Request>) repo({
     Object bootstrapResult = const {'app_settings_id': 7},
@@ -44,7 +45,7 @@ void main() {
       if (r.url.path.endsWith('/app_settings') && r.method == 'PATCH') r,
   ];
 
-  test('prende el modo IMEI en el app_settings recién creado', () async {
+  test('prende IMEI y vendedor en el app_settings recién creado', () async {
     final (auth, requests) = repo();
 
     await auth.bootstrapCompany(companyName: 'Prueba');
@@ -52,7 +53,9 @@ void main() {
     final writes = settingsWrites(requests);
     expect(writes, hasLength(1));
     expect(writes.single.url.queryParameters['id'], 'eq.7');
-    expect(jsonDecode(writes.single.body), containsPair('inv_imei_mode', true));
+    final body = jsonDecode(writes.single.body);
+    expect(body, containsPair('inv_imei_mode', true));
+    expect(body, containsPair('emp_pick_seller_during_sale', true));
   });
 
   test('si el ajuste falla, la cuenta igual queda creada', () async {

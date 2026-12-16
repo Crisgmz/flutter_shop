@@ -11,6 +11,7 @@ import '../data/cash_closure_pdf_builder.dart';
 import '../data/cash_register_repository.dart';
 import 'cash_closure_email.dart';
 import 'cash_register_providers.dart';
+import 'closure_print_dialog.dart';
 
 class CashClosureDetailDialog extends ConsumerStatefulWidget {
   const CashClosureDetailDialog({super.key, required this.session});
@@ -38,7 +39,19 @@ class _CashClosureDetailDialogState
   /// de impresión quedaba bloqueada. Generamos el PDF dentro de
   /// `onLayout` para que `Printing.layoutPdf` se llame inmediatamente
   /// al click.
-  Future<void> _print(double widthMm, CashClosureReport report) async {
+  Future<void> _askPrint(CashClosureReport report) => showDialog<void>(
+        context: context,
+        builder: (_) => ClosurePrintDialog(
+          onPrint: (widthMm, withSalesDetail) =>
+              _print(widthMm, report, withSalesDetail: withSalesDetail),
+        ),
+      );
+
+  Future<void> _print(
+    double widthMm,
+    CashClosureReport report, {
+    required bool withSalesDetail,
+  }) async {
     final branchName = ref.read(shellCurrentBranchNameProvider).valueOrNull;
     final canSeeReconciliation = widget.session.showsReconciliation(
       canViewLive: ref.read(canViewCashReconciliationProvider),
@@ -54,6 +67,7 @@ class _CashClosureDetailDialogState
         // Mismo criterio que la pantalla: con la caja abierta y sin permiso
         // el papel no lleva el cuadre; ya cerrada, sale completo.
         includeReconciliation: canSeeReconciliation,
+        includeSalesDetail: withSalesDetail,
       ),
     );
   }
@@ -156,8 +170,7 @@ class _CashClosureDetailDialogState
               onPrintCashCount: widget.session.closingBreakdown.isEmpty
                   ? null
                   : _printCashCount,
-              onPrint58: () => _print(58, report),
-              onPrint80: () => _print(80, report),
+              onPrint: () => _askPrint(report),
               // Solo cerradas y con correos en Configuración.
               onEmail: widget.session.isOpen || closureEmails.isEmpty
                   ? null
@@ -177,8 +190,7 @@ class _DialogBody extends StatelessWidget {
     required this.report,
     required this.showReconciliation,
     required this.onPrintCashCount,
-    required this.onPrint58,
-    required this.onPrint80,
+    required this.onPrint,
     required this.onEmail,
     required this.sendingEmail,
   });
@@ -193,8 +205,7 @@ class _DialogBody extends StatelessWidget {
   /// guardaron antes de que el conteo se persistiera.
   final VoidCallback? onPrintCashCount;
 
-  final VoidCallback onPrint58;
-  final VoidCallback onPrint80;
+  final VoidCallback onPrint;
 
   /// Manda el cierre por correo. Null con la caja abierta o sin correos
   /// configurados.
@@ -468,16 +479,10 @@ class _DialogBody extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              OutlinedButton.icon(
-                onPressed: onPrint58,
-                icon: const Icon(Icons.receipt_long, size: 18),
-                label: const Text('Imprimir 58mm'),
-              ),
-              const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: onPrint80,
+                onPressed: onPrint,
                 icon: const Icon(Icons.print_outlined, size: 18),
-                label: const Text('Imprimir 80mm'),
+                label: const Text('Imprimir'),
               ),
             ],
           ),

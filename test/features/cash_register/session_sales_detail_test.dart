@@ -4,6 +4,23 @@ import 'package:flutter_app/features/cash_register/data/cash_closure_pdf_builder
 import 'package:flutter_app/features/cash_register/data/cash_register_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// Texto de los content streams del PDF (descomprimidos): cada palabra sale
+/// como `(palabra)`.
+String _pdfText(List<int> bytes) {
+  final raw = String.fromCharCodes(bytes);
+  final out = StringBuffer();
+  for (final m in RegExp(r'stream\r?\n').allMatches(raw)) {
+    final end = raw.indexOf('endstream', m.end);
+    if (end < 0) continue;
+    try {
+      out.write(String.fromCharCodes(zlib.decode(bytes.sublist(m.end, end))));
+    } on FormatException {
+      // Imágenes y fuentes: no son texto.
+    }
+  }
+  return out.toString();
+}
+
 /// "Detalle de ventas" del cierre: cada venta del turno con su forma de pago.
 void main() {
   Map<String, Object> sale(String id, String number, num total, int minute) =>
@@ -150,6 +167,25 @@ void main() {
         branchName: 'Sucursal Principal',
       );
       expect(bytes.length, greaterThan(1000));
+      final withDetail = _pdfText(bytes);
+      expect(withDetail, contains('(DETALLE)'));
+      expect(withDetail, contains('(FA-000101)'));
+      expect(withDetail, contains('(RESUMEN)'));
+
+      // "Imprimir sin detalle de ventas": sin la lista, con el resumen.
+      final withoutDetail = _pdfText(
+        await const CashClosurePdfBuilder().build(
+          session: session,
+          report: report,
+          widthMm: width,
+          branchName: 'Sucursal Principal',
+          includeSalesDetail: false,
+        ),
+      );
+      expect(withoutDetail, isNot(contains('(DETALLE)')));
+      expect(withoutDetail, isNot(contains('(FA-000101)')));
+      expect(withoutDetail, contains('(RESUMEN)'));
+      expect(withoutDetail, contains('(TOTAL)'));
 
       // Para revisarlo a ojo: CIERRE_PDF_OUT=/ruta/cierre flutter test …
       final out = Platform.environment['CIERRE_PDF_OUT'];

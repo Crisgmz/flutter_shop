@@ -87,6 +87,9 @@ class AuthRepository {
   static const newCompanySettings = <String, Object>{
     // "Trabajar con IMEI / números de serie" (pedido del dueño, 11 dic 2026).
     'inv_imei_mode': true,
+    // "Seleccionar persona de ventas durante la venta": el selector de
+    // vendedor sale en el POS (pedido del dueño, 16 dic 2026).
+    'emp_pick_seller_during_sale': true,
   };
 
   /// La cuenta ya quedó creada: si esto falla no se tumba el registro, el

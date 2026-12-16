@@ -21,6 +21,7 @@ class CashClosurePdfBuilder {
     String? branchPhone,
     String? branchTaxId,
     bool includeReconciliation = true,
+    bool includeSalesDetail = true,
   }) async {
     final doc = pw.Document(
       title: 'Cierre de caja ${session.id.substring(0, 8)}',
@@ -47,6 +48,7 @@ class CashClosurePdfBuilder {
           branchPhone: branchPhone,
           branchTaxId: branchTaxId,
           includeReconciliation: includeReconciliation,
+          includeSalesDetail: includeSalesDetail,
         ),
       ),
     );
@@ -63,6 +65,7 @@ class CashClosurePdfBuilder {
     String? branchPhone,
     String? branchTaxId,
     bool includeReconciliation = true,
+    bool includeSalesDetail = true,
   }) {
     final metrics = report.metrics;
     final movements = report.movements;
@@ -210,21 +213,29 @@ class CashClosurePdfBuilder {
         // Cada venta del turno con su hora y forma de pago, el resumen por
         // método y el total (= "Total de venta"), como el modelo que mandó el
         // cliente. Va con el cuadre: con la lista se saca el esperado.
+        // Sin [includeSalesDetail] (se elige al imprimir) sale el resumen por
+        // método y el total, sin la lista venta por venta.
         if (includeReconciliation && metrics.sales.isNotEmpty) ...[
           pw.SizedBox(height: 4),
           _divider(),
-          pw.Center(
-            child: pw.Text(
-              'DETALLE DE VENTAS DEL DIA',
-              style: pw.TextStyle(
-                fontSize: baseFont,
-                fontWeight: pw.FontWeight.bold,
+          if (includeSalesDetail) ...[
+            pw.Center(
+              child: pw.Text(
+                'DETALLE DE VENTAS DEL DIA',
+                style: pw.TextStyle(
+                  fontSize: baseFont,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
             ),
-          ),
-          pw.SizedBox(height: 2),
-          _salesDetail(metrics.sales, baseFont: detailFont, isNarrow: isNarrow),
-          _divider(),
+            pw.SizedBox(height: 2),
+            _salesDetail(
+              metrics.sales,
+              baseFont: detailFont,
+              isNarrow: isNarrow,
+            ),
+            _divider(),
+          ],
           pw.Center(
             child: pw.Text(
               isNarrow ? 'RESUMEN POR METODO' : 'RESUMEN POR METODO DE PAGO',
