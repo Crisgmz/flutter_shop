@@ -52,14 +52,16 @@ class SalesPage extends ConsumerStatefulWidget {
 /// Qué hacer cuando el cliente que se está creando ya parece existir.
 enum _DuplicateClientChoice { useExisting, createAnyway }
 
-/// Formas de reembolso de una devolución (solo dos, pedido del 6 oct 2026):
+/// Formas de reembolso de una devolución (solo dos, pedido del 6 oct 2026;
+/// nombres del 21 dic: "consumir" va con la nota de crédito):
 ///   · `cash`: sale de la gaveta y baja el esperado en caja; se le entrega al
-///     cliente o se usa para facturarle otro artículo.
+///     cliente.
 ///   · `credit_note`: no sale dinero; queda como saldo a favor del cliente
-///     (migración 98) y el POS se lo descuenta en sus próximas compras.
+///     (migración 98) y el POS se lo descuenta cuando consume, ahora mismo o
+///     en otra compra.
 const _refundMethods = <MapEntry<String, String>>[
-  MapEntry('cash', 'Efectivo o consumir'),
-  MapEntry('credit_note', 'Nota de crédito'),
+  MapEntry('cash', 'Efectivo'),
+  MapEntry('credit_note', 'Nota de crédito o consumir'),
 ];
 
 class _SalesPageState extends ConsumerState<SalesPage> {
@@ -2481,11 +2483,10 @@ class _RefundMethodDialogState extends State<_RefundMethodDialog> {
             Text(
               _method == 'credit_note'
                   ? 'No sale dinero de la caja. Queda como saldo a favor de '
-                      '${widget.clientName} y se le descuenta solo en sus '
-                      'próximas compras.'
+                      '${widget.clientName}: lo consume ahora mismo o en otra '
+                      'compra y se le descuenta solo.'
                   : 'Sale efectivo de la gaveta y baja el esperado en caja. '
-                      'Se le entrega al cliente o se usa para facturarle otro '
-                      'artículo.',
+                      'Se le entrega al cliente.',
               style: const TextStyle(
                 fontSize: 12,
                 color: AppTokens.mutedForeground,

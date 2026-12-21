@@ -26,7 +26,7 @@ class ReturnEditDialog extends ConsumerStatefulWidget {
 
 const _methodLabels = <String, String>{
   'cash': 'Efectivo',
-  'credit_note': 'Nota de crédito',
+  'credit_note': 'Nota de crédito o consumir',
   'card': 'Tarjeta',
   'transfer': 'Transferencia',
 };
