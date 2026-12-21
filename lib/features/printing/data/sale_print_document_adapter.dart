@@ -388,6 +388,8 @@ String _receiptTypeLabel(String value) {
       return 'Régimen especial';
     case 'export':
       return 'Exportación';
+    case 'credit_note':
+      return 'Nota de crédito';
     default:
       return value.trim().isEmpty ? 'Venta' : value;
   }

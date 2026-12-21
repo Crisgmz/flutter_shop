@@ -2295,15 +2295,32 @@ class _SalesPageState extends ConsumerState<SalesPage> {
           ? ' · ${money(result.cashRefundAmount)} a favor de '
               '${clientName ?? 'el cliente'}'
           : '';
+      // Venta con comprobante: la devolución lleva Nota de Crédito B04
+      // (migración 124). Sin secuencia B04 queda sin NCF y se avisa.
+      final b04 = result.creditNoteNcf == null
+          ? ''
+          : ' · Nota de crédito ${result.creditNoteNcf}';
+      final missingB04 = result.missingCreditNoteNcf;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          backgroundColor: const Color(0xFFEF4444),
+          backgroundColor:
+              missingB04 ? AppTokens.warning : const Color(0xFFEF4444),
+          duration: missingB04
+              ? const Duration(seconds: 12)
+              : const Duration(seconds: 4),
           content: Text(
             'Devolución #${result.returnNumber} registrada · '
             '${result.itemsCount} artículo(s)'
             '${result.creditBalanceAdjusted ? " · deuda del cliente rebajada" : ""}'
-            '$favor.',
-            style: const TextStyle(color: Colors.white),
+            '$favor$b04.'
+            '${missingB04 ? '\nLa factura tenía NCF ${result.modifiedNcf}, '
+                'pero no hay secuencia B04 disponible: la nota de crédito '
+                'quedó sin NCF. Agrégala en Configuración › NCF.' : ''}',
+            style: TextStyle(
+              color: missingB04
+                  ? AppTokens.warningForeground
+                  : Colors.white,
+            ),
           ),
         ),
       );

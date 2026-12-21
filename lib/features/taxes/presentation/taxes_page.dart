@@ -263,7 +263,9 @@ class TaxesPage extends ConsumerWidget {
                         DataCell(Text(row.clientName)),
                         DataCell(Text(row.clientDocument ?? '-')),
                         DataCell(Text(
-                          row.ncf ?? '-',
+                          row.modifiedNcf == null
+                              ? (row.ncf ?? '-')
+                              : '${row.ncf ?? 'Sin B04'} → ${row.modifiedNcf}',
                           style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                         )),
                         DataCell(Text(paymentBreakdownLabel(row.paymentBreakdown))),

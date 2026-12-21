@@ -1524,8 +1524,9 @@ class SalesRepository {
   }
 
   /// Prepara la impresión de una devolución (`returns`) como NOTA DE CRÉDITO,
-  /// con el mismo encabezado, logo y cliente que la factura. `returns` no
-  /// lleva NCF propio: se imprime la factura original como referencia.
+  /// con el mismo encabezado, logo y cliente que la factura. Si la venta
+  /// tenía NCF serie B, la nota lleva su B04 y el "NCF modificado"
+  /// (migración 124); si no, la factura original como referencia.
   Future<PreparedPrintJobData?> prepareReturnPrintJob({
     required String returnId,
     PrintPaperSize paperSize = PrintPaperSize.thermal80mm,
@@ -1571,6 +1572,7 @@ class SalesRepository {
 
     // Factura original: número y NCF, para que la nota diga a qué afecta.
     String? originalRef;
+    String? originalSaleNumber;
     final originalSaleId = ret['original_sale_id']?.toString();
     if (originalSaleId != null && originalSaleId.isNotEmpty) {
       final saleRows = await _client
@@ -1582,6 +1584,7 @@ class SalesRepository {
         final s = Map<String, dynamic>.from(saleRows.first as Map);
         final number = _nullIfEmpty(s['sale_number']?.toString());
         final ncf = _nullIfEmpty(s['ncf']?.toString());
+        originalSaleNumber = number;
         originalRef = [
           ?number,
           if (ncf != null) 'NCF $ncf',
@@ -1599,9 +1602,15 @@ class SalesRepository {
         .eq('return_id', returnId)
         .order('created_at');
 
+    final fiscal = await _returnFiscalInfo(returnId);
+    final modifiedNcf = fiscal.modifiedNcf;
     final total = _toDouble(ret['total_amount']);
     final notes = [
-      if (originalRef != null) 'Factura original: $originalRef',
+      if (modifiedNcf != null)
+        'NCF modificado: $modifiedNcf'
+            '${originalSaleNumber == null ? '' : ' (factura $originalSaleNumber)'}'
+      else if (originalRef != null)
+        'Factura original: $originalRef',
       if (_nullIfEmpty(ret['notes']?.toString()) != null)
         ret['notes'].toString().trim(),
     ].join('\n');
@@ -1615,7 +1624,8 @@ class SalesRepository {
       saleDate:
           DateTime.tryParse((ret['return_date'] ?? '').toString()) ??
           DateTime.now(),
-      receiptType: '',
+      receiptType: fiscal.ncf == null ? '' : 'credit_note',
+      ncf: fiscal.ncf,
       branchName: documentBusinessName(
         companyName: settings['company_name'],
         branchName: branch['name'],
@@ -1950,9 +1960,46 @@ class SalesRepository {
     if (result is! Map) {
       throw Exception('No se pudo procesar la devolución.');
     }
-    return ReturnProcessedResult.fromMap(
+    final processed = ReturnProcessedResult.fromMap(
       Map<String, dynamic>.from(result),
     );
+    // La devolución ya quedó hecha: si esta lectura falla, solo se pierde el
+    // aviso del B04.
+    try {
+      final fiscal = await _returnFiscalInfo(processed.returnId);
+      return processed.withCreditNote(
+        ncf: fiscal.ncf,
+        modifiedNcf: fiscal.modifiedNcf,
+      );
+    } catch (_) {
+      return processed;
+    }
+  }
+
+  /// NCF de la Nota de Crédito (B04) de una devolución y el NCF de la venta
+  /// que modifica (migración 124). `modifiedNcf` sin `ncf` = la venta tenía
+  /// comprobante pero no había secuencia B04. Sin la migración las columnas
+  /// no existen (42703): los dos en null.
+  Future<({String? ncf, String? modifiedNcf})> _returnFiscalInfo(
+    String returnId,
+  ) async {
+    if (returnId.isEmpty) return (ncf: null, modifiedNcf: null);
+    try {
+      final rows = await _client
+          .from('returns')
+          .select('ncf, ncf_modificado')
+          .eq('id', returnId)
+          .limit(1);
+      if (rows.isEmpty) return (ncf: null, modifiedNcf: null);
+      final row = rows.first as Map;
+      return (
+        ncf: _nullIfEmpty(row['ncf']?.toString()),
+        modifiedNcf: _nullIfEmpty(row['ncf_modificado']?.toString()),
+      );
+    } on PostgrestException catch (e) {
+      if (e.code == '42703') return (ncf: null, modifiedNcf: null);
+      rethrow;
+    }
   }
 
   /// Cantidad legible en mensajes de error (3 en vez de 3.0).
@@ -2157,6 +2204,8 @@ class ReturnProcessedResult {
     required this.itemsCount,
     required this.creditBalanceAdjusted,
     required this.cashRefundAmount,
+    this.creditNoteNcf,
+    this.modifiedNcf,
   });
 
   factory ReturnProcessedResult.fromMap(Map<String, dynamic> map) {
@@ -2187,6 +2236,29 @@ class ReturnProcessedResult {
   /// venta original: el efectivo que sale, o el saldo a favor que queda con
   /// una nota de crédito.
   final double cashRefundAmount;
+
+  /// NCF de la Nota de Crédito (B04), si la venta tenía comprobante serie B
+  /// y la sucursal tenía secuencia (migración 124).
+  final String? creditNoteNcf;
+
+  /// NCF de la venta original que la nota modifica.
+  final String? modifiedNcf;
+
+  /// La venta tenía comprobante pero no se pudo dar el B04 (sin secuencia o
+  /// agotada): la devolución quedó sin NCF.
+  bool get missingCreditNoteNcf => modifiedNcf != null && creditNoteNcf == null;
+
+  ReturnProcessedResult withCreditNote({String? ncf, String? modifiedNcf}) =>
+      ReturnProcessedResult(
+        returnId: returnId,
+        returnNumber: returnNumber,
+        totalAmount: totalAmount,
+        itemsCount: itemsCount,
+        creditBalanceAdjusted: creditBalanceAdjusted,
+        cashRefundAmount: cashRefundAmount,
+        creditNoteNcf: ncf,
+        modifiedNcf: modifiedNcf,
+      );
 }
 
 double _toDoubleResult(dynamic value) {

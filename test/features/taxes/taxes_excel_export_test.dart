@@ -72,7 +72,7 @@ void main() {
     expect(
       rows[header].map((c) => c?.value?.toString()).toList(),
       ['Fecha', 'Cliente', 'RNC', 'Tipo de comprobante', 'NCF',
-          'Método de pago', 'Total', 'ITBIS', 'Estado DGII'],
+          'NCF modificado', 'Método de pago', 'Total', 'ITBIS', 'Estado DGII'],
     );
 
     final first = rows[header + 1];
@@ -80,22 +80,56 @@ void main() {
     expect(first[2]?.value.toString(), '131000001');
     expect(first[3]?.value.toString(), 'Consumidor Final');
     expect(first[4]?.value.toString(), 'B0200000381');
-    expect(first[5]?.value.toString(), 'Efectivo + Tarjeta');
-    expect(_num(first[6]?.value), 708);
-    expect(_num(first[7]?.value), 108);
-    expect(first[8]?.value.toString(), 'Pendiente');
-    expect(rows[header + 2][5]?.value.toString(), 'Crédito');
+    expect(first[5]?.value.toString() ?? '', '');
+    expect(first[6]?.value.toString(), 'Efectivo + Tarjeta');
+    expect(_num(first[7]?.value), 708);
+    expect(_num(first[8]?.value), 108);
+    expect(first[9]?.value.toString(), 'Pendiente');
+    expect(rows[header + 2][6]?.value.toString(), 'Crédito');
 
     final totals = rows.firstWhere((r) =>
-        r.length > 5 && r[5]?.value?.toString() == 'Total (2)');
-    expect(_num(totals[6]?.value), 4838);
-    expect(_num(totals[7]?.value), 108);
+        r.length > 6 && r[6]?.value?.toString() == 'Total (2)');
+    expect(_num(totals[7]?.value), 4838);
+    expect(_num(totals[8]?.value), 108);
 
     for (final row in rows) {
       for (final cell in row) {
         expect(cell?.value?.toString() ?? '', isNot(contains(r'RD$')));
       }
     }
+  });
+
+  test('607: la nota de crédito B04 rebaja el total con su NCF modificado',
+      () {
+    final note = TaxSaleRecord.fromCreditNoteMap({
+      'return_date': '2026-10-15T15:00:00Z',
+      'return_number': 'NC-00003',
+      'ncf': 'B0400000001',
+      'ncf_modificado': 'B0100000050',
+      'total_amount': 118,
+      'tax_amount': 18,
+      'clients': {'full_name': 'Empresa Juan', 'document_number': '101010101'},
+    });
+    expect(note.isCreditNote, isTrue);
+    expect(note.totalAmount, -118);
+    expect(note.taxAmount, -18);
+
+    final bytes = TaxesExcelExport().sales607(
+      [sale('B0100000050', 1180, 180), note],
+      range,
+    );
+    final rows = Excel.decodeBytes(bytes)['607'].rows;
+    final noteRow = rows.firstWhere(
+        (r) => r.length > 4 && r[4]?.value?.toString() == 'B0400000001');
+    expect(noteRow[3]?.value.toString(), 'Nota de Crédito');
+    expect(noteRow[5]?.value.toString(), 'B0100000050');
+    expect(_num(noteRow[7]?.value), -118);
+    expect(_num(noteRow[8]?.value), -18);
+
+    final totals = rows.firstWhere((r) =>
+        r.length > 6 && r[6]?.value?.toString() == 'Total (2)');
+    expect(_num(totals[7]?.value), 1062);
+    expect(_num(totals[8]?.value), 162);
   });
 
   test('606: Total e ITBIS como número', () {

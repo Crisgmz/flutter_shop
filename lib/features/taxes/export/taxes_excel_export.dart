@@ -35,13 +35,14 @@ class TaxesExcelExport {
         'RNC',
         'Tipo de comprobante',
         'NCF',
+        'NCF modificado',
         'Método de pago',
         'Total',
         'ITBIS',
         'Estado DGII',
       ],
-      widths: const [12, 30, 14, 20, 16, 22, 14, 14, 14],
-      amountColumns: const (6, 7),
+      widths: const [12, 30, 14, 20, 16, 16, 22, 14, 14, 14],
+      amountColumns: const (7, 8),
       rows: [
         for (final row in rows)
           (
@@ -51,6 +52,7 @@ class TaxesExcelExport {
               row.clientDocument ?? '',
               fiscalReceiptLabel(row.receiptType),
               row.ncf ?? '',
+              row.modifiedNcf ?? '',
               paymentBreakdownLabel(row.paymentBreakdown),
               null,
               null,

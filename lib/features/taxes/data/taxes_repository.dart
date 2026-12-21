@@ -41,6 +41,7 @@ class TaxSaleRecord {
     this.saleNumber,
     this.status,
     this.payments = const [],
+    this.modifiedNcf,
   });
 
   final DateTime saleDate;
@@ -56,6 +57,12 @@ class TaxSaleRecord {
   final String? saleNumber;
   final String? status;
   final List<FiscalSalePayment> payments;
+
+  /// Nota de crédito (B04) de una devolución: el NCF de la venta que
+  /// modifica. Sus montos van en negativo (rebajan las ventas y el ITBIS).
+  final String? modifiedNcf;
+
+  bool get isCreditNote => receiptType == 'credit_note';
 
   /// Cómo se pagó al vender (ver `salePaymentBreakdown`). Vacío si la venta
   /// no está cobrada ni a crédito (ej. una cuenta guardada).
@@ -95,6 +102,29 @@ class TaxSaleRecord {
           if (raw is Map)
             FiscalSalePayment.fromMap(Map<String, dynamic>.from(raw)),
       ],
+    );
+  }
+
+  /// Fila de `returns` con nota de crédito (migración 124).
+  factory TaxSaleRecord.fromCreditNoteMap(Map<String, dynamic> map) {
+    final client = Map<String, dynamic>.from(
+      (map['clients'] as Map?) ?? const <String, dynamic>{},
+    );
+    final document = client['document_number']?.toString().trim() ?? '';
+    return TaxSaleRecord(
+      saleDate:
+          DateTime.tryParse((map['return_date'] ?? '').toString()) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      clientName: (client['full_name'] ?? 'Cliente contado').toString(),
+      receiptType: 'credit_note',
+      ncf: map['ncf']?.toString(),
+      totalAmount: -_toDouble(map['total_amount']),
+      taxAmount: -_toDouble(map['tax_amount']),
+      dgiiStatus: '',
+      clientDocument: document.isEmpty ? null : document,
+      saleNumber: map['return_number']?.toString(),
+      status: 'returned',
+      modifiedNcf: map['ncf_modificado']?.toString(),
     );
   }
 }
@@ -223,9 +253,14 @@ class TaxesRepository {
       _fetchSales(branchId, range),
       _fetchPurchases(branchId, range),
       _fetchNcf(branchId),
+      _fetchCreditNotes(branchId, range),
     ]);
 
-    final sales = futures[0] as List<TaxSaleRecord>;
+    // Las notas de crédito (B04) van entre las ventas, por fecha.
+    final sales = [
+      ...futures[0] as List<TaxSaleRecord>,
+      ...futures[3] as List<TaxSaleRecord>,
+    ]..sort((a, b) => b.saleDate.compareTo(a.saleDate));
     final purchases = futures[1] as List<TaxPurchaseRecord>;
     final ncfItems = futures[2] as List<NcfTaxItem>;
 
@@ -246,7 +281,7 @@ class TaxesRepository {
     return TaxesData(
       range: range,
       kpis: TaxKpis(
-        salesCount: sales.length,
+        salesCount: sales.where((s) => !s.isCreditNote).length,
         salesTotal: salesTotal,
         salesTax: salesTax,
         purchasesCount: purchases.length,
@@ -262,12 +297,12 @@ class TaxesRepository {
   String build607Csv(List<TaxSaleRecord> rows) {
     final buffer = StringBuffer();
     buffer.writeln(
-      'fecha,cliente,rnc,tipo_comprobante,ncf,metodo_pago,total,itbis,estado_dgii',
+      'fecha,cliente,rnc,tipo_comprobante,ncf,ncf_modificado,metodo_pago,total,itbis,estado_dgii',
     );
     for (final row in rows) {
       final methods = row.paymentBreakdown.keys.join('+');
       buffer.writeln(
-        '${_escapeCsv(_date(row.saleDate))},${_escapeCsv(row.clientName)},${_escapeCsv(row.clientDocument ?? '')},${_escapeCsv(row.receiptType)},${_escapeCsv(row.ncf ?? '')},${_escapeCsv(methods)},${row.totalAmount.toStringAsFixed(2)},${row.taxAmount.toStringAsFixed(2)},${_escapeCsv(row.dgiiStatus)}',
+        '${_escapeCsv(_date(row.saleDate))},${_escapeCsv(row.clientName)},${_escapeCsv(row.clientDocument ?? '')},${_escapeCsv(row.receiptType)},${_escapeCsv(row.ncf ?? '')},${_escapeCsv(row.modifiedNcf ?? '')},${_escapeCsv(methods)},${row.totalAmount.toStringAsFixed(2)},${row.taxAmount.toStringAsFixed(2)},${_escapeCsv(row.dgiiStatus)}',
       );
     }
     return buffer.toString();
@@ -350,6 +385,37 @@ class TaxesRepository {
           'payments': payments[row['id'].toString()] ?? const [],
         }),
     ];
+  }
+
+  /// Notas de crédito (B04) de devoluciones del período, por la fecha de la
+  /// devolución. Sin la migración 124 la columna no existe (42703): ninguna.
+  Future<List<TaxSaleRecord>> _fetchCreditNotes(
+    String branchId,
+    TaxesDateRange range,
+  ) async {
+    final startIso = _atStartOfDay(range.start).toUtc().toIso8601String();
+    final endIso = _atEndExclusive(range.end).toUtc().toIso8601String();
+    try {
+      final rows = await _client
+          .from('returns')
+          .select(
+            'return_date, return_number, ncf, ncf_modificado, '
+            'total_amount, tax_amount, clients(full_name, document_number)',
+          )
+          .eq('branch_id', branchId)
+          .eq('receipt_type', 'credit_note')
+          .gte('return_date', startIso)
+          .lt('return_date', endIso)
+          .order('return_date', ascending: false)
+          .limit(1000);
+      return [
+        for (final row in rows)
+          TaxSaleRecord.fromCreditNoteMap(Map<String, dynamic>.from(row as Map)),
+      ];
+    } on PostgrestException catch (error) {
+      if (error.code == '42703') return const [];
+      rethrow;
+    }
   }
 
   static const _saleColumns =

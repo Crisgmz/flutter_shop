@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -87,14 +89,19 @@ class _SalesHistoryPageState extends ConsumerState<SalesHistoryPage> {
           ),
           const SizedBox(height: AppTokens.s16),
           pageAsync.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: AppTokens.s32),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (e, _) => ErrorCard(
-              message: 'No se pudo cargar el historial: $e',
-              onRetry: () => ref.invalidate(salesHistoryPageProvider),
-            ),
+            loading: () => const _HistoryLoading(),
+            // Nunca el error técnico (57014 y compañía): se reintentó solo
+            // y, si aun así no respondió, se dice en palabras.
+            error: (e, _) {
+              debugPrint('Historial de ventas: $e');
+              return ErrorCard(
+                message: isTransientLoadError(e)
+                    ? 'El historial está tardando más de lo normal y no '
+                        'terminó de cargar. Toca "Reintentar" en un momento.'
+                    : 'No se pudo cargar el historial. Toca "Reintentar".',
+                onRetry: () => ref.invalidate(salesHistoryPageProvider),
+              );
+            },
             data: (page) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1404,6 +1411,54 @@ class _ConvertProformaDialogState
           child: const Text('Convertir'),
         ),
       ],
+    );
+  }
+}
+
+/// Cargando el historial. Si tarda (el proveedor está reintentando), lo dice
+/// en vez de quedarse mudo.
+class _HistoryLoading extends StatefulWidget {
+  const _HistoryLoading();
+
+  @override
+  State<_HistoryLoading> createState() => _HistoryLoadingState();
+}
+
+class _HistoryLoadingState extends State<_HistoryLoading> {
+  Timer? _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _slow = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppTokens.s32),
+      child: Column(
+        children: [
+          const Center(child: CircularProgressIndicator()),
+          if (_slow) ...[
+            const SizedBox(height: AppTokens.s12),
+            const Text(
+              'Está tardando más de lo normal, seguimos cargando…',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppTokens.mutedForeground),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
