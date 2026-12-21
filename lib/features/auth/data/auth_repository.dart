@@ -90,6 +90,9 @@ class AuthRepository {
     // "Seleccionar persona de ventas durante la venta": el selector de
     // vendedor sale en el POS (pedido del dueño, 16 dic 2026).
     'emp_pick_seller_during_sale': true,
+    // "Precio incluye ITBIS": el producto nuevo arranca en "ITBIS incluido
+    // en el precio"; "aparte" se escoge a mano (pedido del dueño, 21 dic).
+    'tax_default_price_includes_tax': true,
   };
 
   /// La cuenta ya quedó creada: si esto falla no se tumba el registro, el

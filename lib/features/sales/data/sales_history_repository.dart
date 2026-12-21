@@ -867,6 +867,34 @@ class SalesHistoryRepository {
     );
   }
 
+  /// Corrige una devolución (migración 126; solo admin o supervisor).
+  /// [lines] son las líneas que QUEDAN, con su cantidad, precio e IMEIs: la
+  /// que no viene se quita y su mercancía sale del inventario. La base ajusta
+  /// stock, IMEIs, saldo a favor, deuda del cliente y el B04.
+  Future<ReturnEditResult> editReturn({
+    required String returnId,
+    required List<ReturnEditLine> lines,
+    String? refundMethod,
+    String? notes,
+  }) async {
+    final result = await _client.rpc(
+      'edit_return_transactional',
+      params: {
+        'p_return_id': returnId,
+        'p_items': [for (final line in lines) line.toJson()],
+        'p_refund_method': refundMethod,
+        'p_notes': notes ?? '',
+      },
+    );
+    final map = Map<String, dynamic>.from(result as Map);
+    return ReturnEditResult(
+      returnNumber: (map['return_number'] ?? '').toString(),
+      previousTotal: _d(map['previous_total']),
+      totalAmount: _d(map['total_amount']),
+      itemsCount: (map['items_count'] as num?)?.toInt() ?? lines.length,
+    );
+  }
+
   /// Cambia el método de pago de todos los `payments` de una venta.
   /// Llama al RPC `update_sale_payment_method` que valida acceso y rol.
   ///
@@ -1111,6 +1139,43 @@ class SalesHistoryDetail {
   /// varias; el editor las carga tal cual para no destruir el desglose al
   /// guardar (antes solo se leía la primera y se reescribían todas iguales).
   final List<SalesHistoryPayment> payments;
+}
+
+/// Una línea que se queda en la devolución al editarla.
+class ReturnEditLine {
+  const ReturnEditLine({
+    required this.id,
+    required this.quantity,
+    required this.unitPrice,
+    this.imeis = const <String>[],
+  });
+
+  /// Id de la línea en `return_items`.
+  final String id;
+  final double quantity;
+  final double unitPrice;
+  final List<String> imeis;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'quantity': quantity,
+        'unit_price': unitPrice,
+        'imeis': imeis,
+      };
+}
+
+class ReturnEditResult {
+  const ReturnEditResult({
+    required this.returnNumber,
+    required this.previousTotal,
+    required this.totalAmount,
+    required this.itemsCount,
+  });
+
+  final String returnNumber;
+  final double previousTotal;
+  final double totalAmount;
+  final int itemsCount;
 }
 
 class SalesEditResult {

@@ -56,6 +56,7 @@ void main() {
     final body = jsonDecode(writes.single.body);
     expect(body, containsPair('inv_imei_mode', true));
     expect(body, containsPair('emp_pick_seller_during_sale', true));
+    expect(body, containsPair('tax_default_price_includes_tax', true));
   });
 
   test('si el ajuste falla, la cuenta igual queda creada', () async {

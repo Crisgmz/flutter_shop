@@ -123,7 +123,7 @@ class AppSettings {
 
   // ─── Sección 4: Impuestos y Moneda ───────────────────────────────────────
   bool get taxDefaultPriceIncludesTax =>
-      _bool('tax_default_price_includes_tax', false);
+      _bool('tax_default_price_includes_tax', true);
   bool get taxChargeOnReceivings => _bool('tax_charge_on_receivings', false);
   bool get taxIncludeInBarcodes => _bool('tax_include_in_barcodes', true);
   String get currencySymbol => _str('currency_symbol', 'RD\$');

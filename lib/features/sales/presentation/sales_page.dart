@@ -2218,6 +2218,26 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       return;
     }
 
+    // Una línea en precio 0 no reembolsa nada pero SÍ devuelve la mercancía
+    // al inventario (caso NC-00001: lo que el cliente no trajo se puso en 0
+    // en vez de quitarlo y entró stock fantasma).
+    final zeroPriced = _cart.where((item) => item.unitPrice <= 0).toList();
+    if (zeroPriced.isNotEmpty) {
+      final names = zeroPriced.map((i) => '"${i.product.name}"').join(', ');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTokens.destructive,
+          duration: const Duration(seconds: 8),
+          content: Text(
+            'No se puede devolver en precio 0: $names. Si el cliente no lo '
+            'devolvió, quita la línea; si lo devolvió, ponle su precio.',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+      return;
+    }
+
     // Última defensa antes de tocar el backend: si una línea trae más IMEIs
     // que unidades devueltas, el RPC reintegraría al inventario equipos que
     // el cliente NO entregó y quedarían disponibles para venderse de nuevo.

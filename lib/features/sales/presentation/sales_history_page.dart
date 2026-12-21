@@ -14,7 +14,11 @@ import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../cash_register/presentation/cash_register_filter_chip.dart';
 import '../../cash_register/presentation/cash_register_providers.dart'
-    show cashRegistersProvider;
+    show cashRegisterDataProvider, cashRegistersProvider;
+import '../../clients/presentation/clients_providers.dart'
+    show clientCreditBalancesProvider;
+import '../../dashboard/presentation/dashboard_providers.dart'
+    show dashboardSalesProviders;
 import '../../fiscal_documents/data/fiscal_labels.dart';
 import '../../inventory/data/file_io_helper.dart';
 import '../../reports/export/report_export_service.dart';
@@ -25,6 +29,7 @@ import '../../shell/presentation/shell_providers.dart'
     show shellCurrentBranchNameProvider;
 import '../data/sales_history_repository.dart';
 import 'sales_history_export.dart';
+import 'return_edit_dialog.dart';
 import 'sales_history_providers.dart';
 import 'sales_providers.dart';
 
@@ -553,9 +558,12 @@ class _RowActions extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Devoluciones: no se editan ni se anulan (para revertirlas hay que hacer
-    // una venta nueva). Se ven y se imprimen como NOTA DE CRÉDITO.
+    // Devoluciones: no se anulan (para revertirlas hay que hacer una venta
+    // nueva). Se ven y se imprimen como NOTA DE CRÉDITO, y admin/supervisor
+    // las corrigen (migración 126: quitar líneas, cantidades, precio,
+    // método y notas).
     if (row.isReturn) {
+      final canEditReturn = ref.watch(roleAccessProvider).canVoidSale;
       return Wrap(
         spacing: 4,
         children: [
@@ -571,6 +579,13 @@ class _RowActions extends ConsumerWidget {
             visualDensity: VisualDensity.compact,
             onPressed: () => _printReturn(context, ref, row.id),
           ),
+          if (canEditReturn)
+            IconButton(
+              tooltip: 'Editar devolución',
+              icon: const Icon(Icons.edit_note, size: 20),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _editReturn(context, ref, row),
+            ),
         ],
       );
     }
@@ -880,6 +895,41 @@ class _RowActions extends ConsumerWidget {
     String returnId,
   ) =>
       _printSaleDocument(context, ref, returnId, isReturn: true);
+
+  Future<void> _editReturn(
+    BuildContext context,
+    WidgetRef ref,
+    SalesHistoryRow row,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await showDialog<ReturnEditResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ReturnEditDialog(returnId: row.id),
+    );
+    if (result == null) return;
+    // Cambian stock, caja, saldo a favor y deuda del cliente.
+    ref.invalidate(salesHistoryPageProvider);
+    ref.invalidate(salesHistoryDetailProvider((id: row.id, isReturn: true)));
+    ref.invalidate(salesProductsProvider);
+    ref.invalidate(cashRegisterDataProvider);
+    ref.invalidate(clientCreditBalancesProvider);
+    final clientId = row.clientId;
+    if (clientId != null && clientId.isNotEmpty) {
+      ref.invalidate(clientCreditBalanceProvider(clientId));
+    }
+    dashboardSalesProviders.forEach(ref.invalidate);
+    final changed = (result.previousTotal - result.totalAmount).abs() > 0.005;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Devolución ${result.returnNumber} corregida'
+          '${changed ? ': ${money(result.previousTotal)} → '
+              '${money(result.totalAmount)}' : ''}.',
+        ),
+      ),
+    );
+  }
 
   Future<void> _reprint(
     BuildContext context,
