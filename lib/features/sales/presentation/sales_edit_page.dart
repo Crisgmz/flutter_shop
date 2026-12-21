@@ -13,6 +13,8 @@ import '../data/sales_repository.dart';
 import '../domain/sale_checkout_service.dart'
     show fromCents, grossCents, taxCents, toCents;
 import '../../cash_register/presentation/cash_register_providers.dart';
+import '../../clients/presentation/clients_providers.dart'
+    show clientCreditBalancesProvider;
 import '../../cobros/presentation/cobros_providers.dart';
 import '../../settings/presentation/app_settings_providers.dart';
 import 'sale_invoice_details_fields.dart';
@@ -243,21 +245,116 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
           ..add(_PayLine(method: 'credit'));
       });
 
-  /// Marca la venta como cobrada por completo en un solo método.
-  void _markFullyPaid() => setState(() {
-        _paymentsTouched = true;
-        final method = _payLines
-                .where((l) => !l.isCredit)
-                .map((l) => l.method)
-                .firstOrNull ??
-            'cash';
-        for (final line in _payLines) {
-          line.dispose();
+  /// Total con el que cuadraba la forma de cobro la última vez.
+  double _syncedTotal = 0;
+
+  /// Cambió algún artículo. Si la venta estaba cobrada completa, el cobro
+  /// sigue solo al total nuevo (pedido del 21 dic; reemplaza el botón
+  /// "Cobrada completa"): la diferencia la absorbe la última línea, y con un
+  /// solo método es su monto entero. Con pendiente (línea "Crédito") no hace
+  /// falta: el pendiente ya se recalcula.
+  void _itemsChanged([VoidCallback? change]) => setState(() {
+        change?.call();
+        final previous = _round2(_syncedTotal);
+        final total = _round2(_total);
+        if (total == previous) return;
+        final tracking = _payLines.isNotEmpty &&
+            !_payLines.any((l) => l.isCredit) &&
+            _paid > 0 &&
+            _round2(_paid) == previous;
+        if (!tracking) {
+          _syncedTotal = total;
+          return;
         }
-        _payLines
-          ..clear()
-          ..add(_PayLine(method: method, amount: _total));
+        // Total en 0 mientras se escribe un precio: se espera al próximo
+        // cambio sin perder el cuadre.
+        if (total <= 0) return;
+        _syncedTotal = total;
+        final linesBefore = _payLines.length;
+        _redistribute(total - previous);
+        // Un solo pago que sigue solo: la base hace lo mismo al guardar
+        // (migración 47). Si cambió el reparto, hay que mandarlo.
+        if (linesBefore > 1 || _payLines.length != 1) _paymentsTouched = true;
       });
+
+  /// Reparte un cambio del total entre las líneas de cobro.
+  ///   · Sube: va a la última línea. Si es nota de crédito, solo hasta el
+  ///     saldo a favor que alcanza; el resto queda en una línea de Efectivo
+  ///     nueva, la diferencia a pagar, como al facturar (pedido del 21 dic).
+  ///   · Baja: se descuenta desde la última hacia arriba; la que queda en 0
+  ///     se quita.
+  void _redistribute(double delta) {
+    var change = _round2(delta);
+    if (change < 0) {
+      for (var i = _payLines.length - 1; i >= 0 && change < 0; i--) {
+        final line = _payLines[i];
+        final next = _round2(line.value + change);
+        if (next > 0) {
+          line.amount.text = _PayLine._fmtAmount(next);
+          change = 0;
+        } else {
+          change = _round2(change + line.value);
+          _payLines.removeAt(i).dispose();
+        }
+      }
+      return;
+    }
+    final last = _payLines.last;
+    var toLast = change;
+    if (last.method == 'credit_note') {
+      final room = _creditRoomFor(last);
+      if (room != null && last.value + change > room + 0.005) {
+        toLast = _round2(room - last.value);
+        if (toLast < 0) toLast = 0;
+      }
+    }
+    if (toLast > 0) {
+      last.amount.text = _PayLine._fmtAmount(_round2(last.value + toLast));
+    }
+    final rest = _round2(change - toLast);
+    if (rest > 0) _payLines.add(_PayLine(method: 'cash', amount: rest));
+  }
+
+  /// Saldo a favor que puede usar la venta con el cliente elegido: el que
+  /// tiene hoy más lo que esta venta ya usaba (si es el mismo cliente). Null
+  /// sin cliente o mientras carga.
+  double? get _creditForSale {
+    final clientId = _clientId;
+    if (clientId == null) return null;
+    final balance =
+        ref.read(clientCreditBalanceProvider(clientId)).valueOrNull;
+    if (balance == null) return null;
+    return _round2(
+      balance + (clientId == _originalClientId ? _originalCreditNoteUsed : 0),
+    );
+  }
+
+  /// Hasta cuánto puede llegar [line] (nota de crédito) sin pasarse del saldo
+  /// a favor, descontando las otras líneas de nota de crédito.
+  double? _creditRoomFor(_PayLine line) {
+    final available = _creditForSale;
+    if (available == null) return null;
+    final others = _payLines
+        .where((l) => !identical(l, line) && l.method == 'credit_note')
+        .fold<double>(0, (s, l) => s + (l.value > 0 ? l.value : 0));
+    return _round2(available - others);
+  }
+
+  /// Cómo queda el saldo a favor al guardar con la forma de cobro actual.
+  double? get _creditAfterSave {
+    final available = _creditForSale;
+    return available == null ? null : _round2(available - _creditNoteInLines);
+  }
+
+  /// Cliente y saldo a favor (nota de crédito) que la venta usaba al abrirla:
+  /// el saldo del cliente ya los tiene descontados.
+  String? _originalClientId;
+  double _originalCreditNoteUsed = 0;
+
+  double get _creditNoteInLines => _payLines.fold<double>(
+        0,
+        (s, l) => s + (l.method == 'credit_note' && l.value > 0 ? l.value : 0),
+      );
 
   double get _subtotal =>
       _items.fold<double>(0, (s, it) => s + it.lineSubtotal);
@@ -326,6 +423,9 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
     }
     // Lo que falta por cobrar se ve como su propia línea "Crédito".
     if (_pending > 0) _payLines.add(_PayLine(method: 'credit'));
+    _syncedTotal = _total;
+    _originalClientId = _clientId;
+    _originalCreditNoteUsed = _creditNoteInLines;
   }
 
   Future<void> _addProduct() async {
@@ -351,7 +451,7 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
       );
       return;
     }
-    setState(() {
+    _itemsChanged(() {
       if (existing >= 0) {
         _items[existing].quantity += 1;
       } else {
@@ -407,6 +507,21 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
       return;
     }
 
+    // La nota de crédito no puede pasar del saldo a favor: la base lo
+    // rechaza con un error menos claro.
+    final creditAfter = _creditAfterSave;
+    if (creditAfter != null && creditAfter < -0.005) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'El saldo a favor no alcanza: faltan ${money(-creditAfter)}. '
+            'Baja la nota de crédito y pon la diferencia en otro método.',
+          ),
+        ),
+      );
+      return;
+    }
+
     // Un saldo pendiente hay que poder cobrárselo a alguien.
     if (_paymentsTouched && _pending > 0 && _clientId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -423,14 +538,36 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
     setState(() => _submitting = true);
     try {
       final repo = ref.read(salesHistoryRepositoryProvider);
-      final result = await repo.editSale(
-        saleId: widget.saleId,
-        items: _items.map((it) => it.toRpcItem()).toList(),
-        clientId: _clientId,
-        clearClient: _clientId == null,
-        notes: _notesCtrl.text,
-        clearNotes: _notesCtrl.text.trim().isEmpty,
-      );
+      final items = _items.map((it) => it.toRpcItem()).toList();
+      // Con la forma de cobro tocada, artículos y pagos se guardan juntos
+      // (migración 127): la edición sola subiría un pago único con nota de
+      // crédito al total nuevo y el saldo a favor la rechazaría.
+      final SalesEditResult result;
+      SalePaymentsResult? paymentsResult;
+      if (_paymentsTouched) {
+        (result, paymentsResult) = await repo.editSaleWithPayments(
+          saleId: widget.saleId,
+          items: items,
+          clientId: _clientId,
+          clearClient: _clientId == null,
+          notes: _notesCtrl.text,
+          clearNotes: _notesCtrl.text.trim().isEmpty,
+          payments: [
+            for (final line in _payLines)
+              if (!line.isCredit && line.value > 0)
+                SalePaymentLine(method: line.method, amount: line.value),
+          ],
+        );
+      } else {
+        result = await repo.editSale(
+          saleId: widget.saleId,
+          items: items,
+          clientId: _clientId,
+          clearClient: _clientId == null,
+          notes: _notesCtrl.text,
+          clearNotes: _notesCtrl.text.trim().isEmpty,
+        );
+      }
 
       // Solo si se llegaron a cargar: guardar sin haberlos leído los borraría.
       if (_classicA4 && _invoiceDetailsLoaded) {
@@ -444,25 +581,12 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
             );
       }
 
-      // La forma de cobro va en una segunda llamada: `editSale` recalcula
-      // items y totales, pero no sabe nada de cómo se cobró. Este RPC reescribe
-      // los pagos y con ellos el estado, el balance y el saldo del cliente —
-      // por eso una venta que pasa a crédito ahora sí cae en Cuentas por cobrar.
-      SalePaymentsResult? paymentsResult;
-      if (_paymentsTouched) {
-        paymentsResult = await repo.setSalePayments(
-          saleId: widget.saleId,
-          payments: [
-            for (final line in _payLines)
-              if (!line.isCredit && line.value > 0)
-                SalePaymentLine(method: line.method, amount: line.value),
-          ],
-        );
-      }
       if (!mounted) return;
       ref.invalidate(salesHistoryPageProvider);
       ref.invalidate(salesHistoryDetailProvider(_detailKey));
       ref.invalidate(salesProductsProvider);
+      // Pudo usar más o menos saldo a favor.
+      ref.invalidate(clientCreditBalancesProvider);
       // El saldo cambió: Cuentas por cobrar y la caja tienen que releer.
       if (_paymentsTouched) {
         ref.invalidate(cobrosReceivablesProvider);
@@ -545,6 +669,14 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
             ),
             data: (products) {
               _hydrate(detail, products);
+              // Después de hidratar: el cliente sale de la venta cargada.
+              final clientId = _clientId;
+              final creditBalance = clientId == null
+                  ? null
+                  : ref
+                      .watch(clientCreditBalanceProvider(clientId))
+                      .valueOrNull;
+              final creditAfterSave = _creditAfterSave;
               return _EditForm(
                 detail: detail,
                 items: _items,
@@ -562,6 +694,9 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
                 paid: _paid,
                 pending: _pending,
                 clientsAsync: clientsAsync,
+                creditBalance: creditBalance,
+                creditAfterSave: creditAfterSave,
+                creditNoteApplied: _creditNoteInLines,
                 subtotal: _subtotal,
                 discount: _discount,
                 tax: _tax,
@@ -573,14 +708,65 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
                   _paymentsTouched = true;
                 }),
                 onAllOnCredit: _allOnCredit,
-                onFullyPaid: _markFullyPaid,
                 onAddProduct: _addProduct,
-                onRemoveItem: (i) => setState(() => _items.removeAt(i)),
-                onItemChanged: () => setState(() {}),
+                onRemoveItem: (i) => _itemsChanged(() => _items.removeAt(i)),
+                onItemChanged: _itemsChanged,
               );
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// Saldo a favor (notas de crédito) del cliente bajo su nombre, como en el
+/// POS: lo que le queda hoy y, si la forma de cobro lo cambia, cómo queda al
+/// guardar.
+class _CreditBalanceInfo extends StatelessWidget {
+  const _CreditBalanceInfo({required this.available, required this.afterSave});
+
+  final double available;
+  final double afterSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final changes = (afterSave - available).abs() > 0.005;
+    final short = afterSave < -0.005;
+    final color = short ? AppTokens.error : AppTokens.success;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.savings_outlined, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Saldo a favor: ${money(available)}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+          if (changes)
+            Text(
+              short
+                  ? 'No le alcanza: faltan ${money(-afterSave)}'
+                  : 'Al guardar le quedan ${money(afterSave)}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: short ? AppTokens.error : AppTokens.mutedForeground,
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -626,6 +812,9 @@ class _EditForm extends StatelessWidget {
     required this.paid,
     required this.pending,
     required this.clientsAsync,
+    required this.creditBalance,
+    required this.creditAfterSave,
+    required this.creditNoteApplied,
     required this.subtotal,
     required this.discount,
     required this.tax,
@@ -635,7 +824,6 @@ class _EditForm extends StatelessWidget {
     required this.onRemovePayLine,
     required this.onPaymentsChanged,
     required this.onAllOnCredit,
-    required this.onFullyPaid,
     required this.onAddProduct,
     required this.onRemoveItem,
     required this.onItemChanged,
@@ -656,6 +844,14 @@ class _EditForm extends StatelessWidget {
   final double paid;
   final double pending;
   final AsyncValue<List<SalesClient>> clientsAsync;
+
+  /// Saldo a favor del cliente elegido hoy (null sin cliente o cargando) y
+  /// cómo queda al guardar con la forma de cobro de la pantalla.
+  final double? creditBalance;
+  final double? creditAfterSave;
+
+  /// Lo que se paga con saldo a favor (líneas de nota de crédito).
+  final double creditNoteApplied;
   final double subtotal;
 
   /// Suma de los descuentos de línea. El subtotal ya viene neto, así que el
@@ -670,7 +866,6 @@ class _EditForm extends StatelessWidget {
   final ValueChanged<int> onRemovePayLine;
   final VoidCallback onPaymentsChanged;
   final VoidCallback onAllOnCredit;
-  final VoidCallback onFullyPaid;
   final VoidCallback onAddProduct;
   final ValueChanged<int> onRemoveItem;
   final VoidCallback onItemChanged;
@@ -687,17 +882,26 @@ class _EditForm extends StatelessWidget {
           clientsAsync: clientsAsync,
           onChanged: onClientChanged,
         ),
+        if (creditBalance != null &&
+            (creditBalance! > 0.005 ||
+                (creditAfterSave ?? 0).abs() > 0.005)) ...[
+          const SizedBox(height: AppTokens.s8),
+          _CreditBalanceInfo(
+            available: creditBalance!,
+            afterSave: creditAfterSave ?? creditBalance!,
+          ),
+        ],
         const SizedBox(height: AppTokens.s16),
         _PaymentLinesCard(
           lines: payLines,
           total: total,
           paid: paid,
           pending: pending,
+          creditNoteApplied: creditNoteApplied,
           onAdd: onAddPayLine,
           onRemove: onRemovePayLine,
           onChanged: onPaymentsChanged,
           onAllOnCredit: onAllOnCredit,
-          onFullyPaid: onFullyPaid,
         ),
         const SizedBox(height: AppTokens.s16),
         Row(
@@ -1390,26 +1594,30 @@ class _PaymentLinesCard extends StatelessWidget {
     required this.total,
     required this.paid,
     required this.pending,
+    required this.creditNoteApplied,
     required this.onAdd,
     required this.onRemove,
     required this.onChanged,
     required this.onAllOnCredit,
-    required this.onFullyPaid,
   });
 
   final List<_PayLine> lines;
   final double total;
   final double paid;
   final double pending;
+  final double creditNoteApplied;
   final VoidCallback onAdd;
   final ValueChanged<int> onRemove;
   final VoidCallback onChanged;
   final VoidCallback onAllOnCredit;
-  final VoidCallback onFullyPaid;
 
   @override
   Widget build(BuildContext context) {
     final overpaid = _round2(paid) > _round2(total);
+    final withCredit = creditNoteApplied > 0.005;
+    final toPay = total - creditNoteApplied > 0
+        ? _round2(total - creditNoteApplied)
+        : 0.0;
 
     return Container(
       padding: const EdgeInsets.all(AppTokens.s12),
@@ -1428,11 +1636,6 @@ class _PaymentLinesCard extends StatelessWidget {
               ),
               const Spacer(),
               TextButton.icon(
-                onPressed: onFullyPaid,
-                icon: const Icon(Icons.check_circle_outline, size: 16),
-                label: const Text('Cobrada completa'),
-              ),
-              TextButton.icon(
                 onPressed: onAllOnCredit,
                 icon: const Icon(Icons.schedule, size: 16),
                 label: const Text('Todo a crédito'),
@@ -1440,6 +1643,25 @@ class _PaymentLinesCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppTokens.s8),
+          // Con saldo a favor, arriba como en "Completar venta" del POS: el
+          // total, lo que cubre la nota de crédito y lo que queda por pagar
+          // con los otros métodos (pedido del 21 dic).
+          if (withCredit) ...[
+            _PayKV('Total de la venta', money(total)),
+            _PayKV(
+              'Saldo a favor (nota de crédito)',
+              '- ${money(creditNoteApplied)}',
+              color: AppTokens.success,
+            ),
+            const Divider(height: AppTokens.s12),
+            _PayKV(
+              'Total a pagar',
+              money(toPay),
+              color: AppTokens.primary,
+              bold: true,
+            ),
+            const SizedBox(height: AppTokens.s12),
+          ],
           if (lines.isEmpty)
             Container(
               padding: const EdgeInsets.all(AppTokens.s12),
@@ -1545,7 +1767,7 @@ class _PaymentLinesCard extends StatelessWidget {
             ),
           ),
           const Divider(height: AppTokens.s20),
-          _PayKV('Total de la venta', money(total)),
+          if (!withCredit) _PayKV('Total de la venta', money(total)),
           _PayKV('Cobrado', money(paid)),
           if (overpaid)
             _PayKV(

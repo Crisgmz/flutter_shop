@@ -1621,6 +1621,7 @@ class SalesRepository {
       saleNumber: (ret['return_number'] ?? '').toString(),
       status: 'returned',
       isCreditNote: true,
+      refundMethod: (ret['refund_method'] ?? 'cash').toString(),
       saleDate:
           DateTime.tryParse((ret['return_date'] ?? '').toString()) ??
           DateTime.now(),

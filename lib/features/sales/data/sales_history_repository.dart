@@ -669,6 +669,72 @@ class SalesHistoryRepository {
     );
   }
 
+  /// Si la base ya tiene `edit_sale_with_payments` (migración 127).
+  bool _editWithPaymentsAvailable = true;
+
+  /// Edita la venta y reescribe su forma de cobro en UNA transacción
+  /// (migración 127). Antes eran dos llamadas: con un solo pago con nota de
+  /// crédito la edición lo subía al total nuevo y el saldo a favor la
+  /// rechazaba antes de llegar al reparto (saldo a favor + diferencia).
+  /// Sin la 127 se hace como antes, en dos llamadas.
+  Future<(SalesEditResult, SalePaymentsResult)> editSaleWithPayments({
+    required String saleId,
+    required List<Map<String, dynamic>> items,
+    required List<SalePaymentLine> payments,
+    String? clientId,
+    bool clearClient = false,
+    String? notes,
+    bool clearNotes = false,
+  }) async {
+    if (_editWithPaymentsAvailable) {
+      try {
+        final result = await _client.rpc(
+          'edit_sale_with_payments',
+          params: {
+            'p_sale_id': saleId,
+            'p_items': items,
+            'p_client_id': clientId,
+            'p_clear_client': clearClient,
+            'p_notes': notes,
+            'p_clear_notes': clearNotes,
+            'p_payments':
+                payments.map((p) => p.toJson()).toList(growable: false),
+          },
+        );
+        final map = Map<String, dynamic>.from(result as Map);
+        return (
+          SalesEditResult(
+            saleId: (map['sale_id'] ?? saleId).toString(),
+            subtotal: _d(map['subtotal']),
+            taxAmount: _d(map['tax_amount']),
+            totalAmount: _d(map['total_amount']),
+            paidAmount: _d(map['paid_amount']),
+            balanceDue: _d(map['balance_due']),
+            itemsCount: _i(map['items_count']),
+          ),
+          SalePaymentsResult(
+            status: (map['status'] ?? '').toString(),
+            paidAmount: _d(map['paid_amount']),
+            balanceDue: _d(map['balance_due']),
+          ),
+        );
+      } on PostgrestException catch (e) {
+        if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+        _editWithPaymentsAvailable = false;
+      }
+    }
+    final edit = await editSale(
+      saleId: saleId,
+      items: items,
+      clientId: clientId,
+      clearClient: clearClient,
+      notes: notes,
+      clearNotes: clearNotes,
+    );
+    final paid = await setSalePayments(saleId: saleId, payments: payments);
+    return (edit, paid);
+  }
+
   /// Anula una venta y devuelve el stock + borra los pagos asociados.
   /// Llama al RPC `void_sale_with_stock_return` que hace todo atómicamente
   /// dentro de una transacción. El trigger trg_sale_items_stock se encarga

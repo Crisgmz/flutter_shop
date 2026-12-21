@@ -318,6 +318,15 @@ class PrintEcfData {
   bool get hasQr => qrUrl != null && qrUrl!.trim().isNotEmpty;
 }
 
+/// Título de una devolución según el reembolso (pedido del 21 dic 2026): si
+/// salió efectivo no puede decir "nota de crédito". En mayúsculas y con
+/// tildes; la plantilla térmica/A4 las quita.
+String returnDocumentTitle(String? refundMethod) => switch (refundMethod) {
+      'cash' => 'DEVOLUCIÓN DE EFECTIVO',
+      'credit_note' => 'NOTA DE CRÉDITO O CONSUMIR',
+      _ => 'DEVOLUCIÓN',
+    };
+
 class PrintDocumentData {
   const PrintDocumentData({
     required this.documentType,
@@ -356,7 +365,12 @@ class PrintDocumentData {
     this.invoiceProject,
     this.invoiceLocation,
     this.invoiceConcept,
+    this.refundMethod,
   });
+
+  /// Devolución: cómo se le reembolsó al cliente (`returns.refund_method`).
+  /// Decide el título (ver [returnDocumentTitle]). Null en lo demás.
+  final String? refundMethod;
 
   /// La factura de venta A4 sale en formato clásico
   /// (`app_settings.invoice_a4_style = 'classic'`).

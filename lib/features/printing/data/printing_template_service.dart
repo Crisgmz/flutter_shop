@@ -173,13 +173,32 @@ class PrintingTemplateService {
 
 /// La proforma es un recibo de venta (sin NCF), pero el papel debe decir
 /// que es proforma (migración 110).
-String _thermalTitleFor(PrintDocumentData document) => document.isProforma
-    ? 'FACTURA PROFORMA'
-    : _thermalTitle(document.documentType);
+String _thermalTitleFor(PrintDocumentData document) {
+  if (document.isProforma) return 'FACTURA PROFORMA';
+  // Devolución: el título va según el reembolso (efectivo / nota de crédito).
+  if (document.documentType == PrintDocumentType.creditNote) {
+    return _withoutAccents(returnDocumentTitle(document.refundMethod));
+  }
+  return _thermalTitle(document.documentType);
+}
 
-String _a4TitleFor(PrintDocumentData document) => document.isProforma
-    ? 'Factura proforma'
-    : _a4Title(document.documentType);
+String _a4TitleFor(PrintDocumentData document) {
+  if (document.isProforma) return 'Factura proforma';
+  if (document.documentType == PrintDocumentType.creditNote) {
+    final title =
+        _withoutAccents(returnDocumentTitle(document.refundMethod)).toLowerCase();
+    return title[0].toUpperCase() + title.substring(1);
+  }
+  return _a4Title(document.documentType);
+}
+
+/// Las plantillas térmica/A4 van sin tildes, como sus otros títulos.
+String _withoutAccents(String value) => value
+    .replaceAll('Á', 'A')
+    .replaceAll('É', 'E')
+    .replaceAll('Í', 'I')
+    .replaceAll('Ó', 'O')
+    .replaceAll('Ú', 'U');
 
 String _thermalTitle(PrintDocumentType type) {
   switch (type) {

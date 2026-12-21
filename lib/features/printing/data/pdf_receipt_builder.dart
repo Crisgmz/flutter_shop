@@ -1625,7 +1625,7 @@ String printDocumentTitle(PrintDocumentData data) {
     return 'ORDEN DE COMPRA';
   }
   if (data.documentType == PrintDocumentType.creditNote) {
-    return 'NOTA DE CRÉDITO';
+    return returnDocumentTitle(data.refundMethod);
   }
   final label = (data.receiptTypeLabel ?? '').toLowerCase();
   // e-CF: la representación impresa debe identificar el documento electrónico.

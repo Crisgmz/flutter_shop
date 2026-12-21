@@ -574,7 +574,7 @@ class _RowActions extends ConsumerWidget {
             onPressed: () => _showDetail(context, ref, row),
           ),
           IconButton(
-            tooltip: 'Imprimir nota de crédito',
+            tooltip: 'Imprimir devolución',
             icon: const Icon(Icons.print_outlined, size: 18),
             visualDensity: VisualDensity.compact,
             onPressed: () => _printReturn(context, ref, row.id),

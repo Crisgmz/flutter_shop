@@ -48,6 +48,7 @@ class SalePrintSource {
     this.qrBytes,
     this.ecf,
     this.isCreditNote = false,
+    this.refundMethod,
     this.isDraftPreview = false,
     this.proformaNumber,
     this.classicA4 = false,
@@ -141,6 +142,10 @@ class SalePrintSource {
   /// Es una devolución (`returns`): se imprime como NOTA DE CRÉDITO. Los
   /// montos van en positivo; el título deja claro que es dinero que sale.
   final bool isCreditNote;
+
+  /// Devolución: `returns.refund_method` (cash / credit_note). Pone el
+  /// título: DEVOLUCIÓN DE EFECTIVO o NOTA DE CRÉDITO O CONSUMIR.
+  final String? refundMethod;
 
   /// Borrador del carrito antes de cobrar (ver
   /// [PrintDocumentData.isDraftPreview]).
@@ -276,7 +281,11 @@ class SalePrintDocumentAdapter {
       showBarcode: source.showBarcode,
       receiptTextSize: source.receiptTextSize,
       showItemCode: source.showItemCode,
-      receiptTypeLabel: _receiptTypeLabel(source.receiptType),
+      // Devolución sin NCF: no es una "Venta".
+      receiptTypeLabel: source.isCreditNote && source.receiptType.trim().isEmpty
+          ? 'Devolución'
+          : _receiptTypeLabel(source.receiptType),
+      refundMethod: source.isCreditNote ? source.refundMethod : null,
       paymentTermsLabel: isPending
           ? 'CUENTA GUARDADA'
           : (source.balanceDue > 0.0049 ? 'CRÉDITO' : 'CONTADO'),

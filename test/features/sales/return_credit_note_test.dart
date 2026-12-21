@@ -37,6 +37,62 @@ void main() {
     expect(result().withCreditNote().missingCreditNoteNcf, isFalse);
   });
 
+  PrintDocumentData returnDoc({
+    String? refundMethod,
+    String receiptType = 'credit_note',
+    String? ncf = 'B0400000001',
+  }) =>
+      const SalePrintDocumentAdapter().toDocumentData(
+        SalePrintSource(
+          saleId: 'r1',
+          branchId: 'b1',
+          saleNumber: 'NC-00012',
+          status: 'returned',
+          isCreditNote: true,
+          refundMethod: refundMethod,
+          saleDate: DateTime(2026, 12, 20),
+          receiptType: receiptType,
+          ncf: ncf,
+          branchName: 'Principal',
+          items: const [
+            SalePrintItemSource(
+              description: 'Producto',
+              quantity: 1,
+              unitPrice: 500,
+              lineSubtotal: 500,
+              lineTax: 90,
+              lineTotal: 590,
+            ),
+          ],
+          subtotal: 500,
+          taxAmount: 90,
+          totalAmount: 590,
+          paidAmount: 590,
+        ),
+      );
+
+  test('devolución en efectivo no dice "nota de crédito" en el título', () {
+    final data = returnDoc(refundMethod: 'cash', receiptType: '', ncf: null);
+    expect(printDocumentTitle(data), 'DEVOLUCIÓN DE EFECTIVO');
+    // Sin NCF tampoco es una "Venta".
+    expect(data.receiptTypeLabel, 'Devolución');
+    const templates = PrintingTemplateService();
+    expect(
+      templates.buildThermal80Template(data).rows.map((r) => r.center),
+      contains('DEVOLUCION DE EFECTIVO'),
+    );
+    expect(templates.buildA4Template(data).title, 'Devolucion de efectivo');
+  });
+
+  test('nota de crédito: "NOTA DE CRÉDITO O CONSUMIR"', () {
+    final data = returnDoc(refundMethod: 'credit_note', receiptType: '', ncf: null);
+    expect(printDocumentTitle(data), 'NOTA DE CRÉDITO O CONSUMIR');
+    expect(
+      const PrintingTemplateService().buildA4Template(data).title,
+      'Nota de credito o consumir',
+    );
+  });
+
   test('la nota de crédito se imprime con su B04 y el NCF modificado', () {
     final data = const SalePrintDocumentAdapter().toDocumentData(
       SalePrintSource(
@@ -45,6 +101,7 @@ void main() {
         saleNumber: 'NC-00012',
         status: 'returned',
         isCreditNote: true,
+        refundMethod: 'credit_note',
         saleDate: DateTime(2026, 12, 20),
         receiptType: 'credit_note',
         ncf: 'B0400000001',
@@ -68,7 +125,7 @@ void main() {
     );
 
     expect(data.documentType, PrintDocumentType.creditNote);
-    expect(printDocumentTitle(data), 'NOTA DE CRÉDITO');
+    expect(printDocumentTitle(data), 'NOTA DE CRÉDITO O CONSUMIR');
     expect(data.ncf, 'B0400000001');
     expect(data.receiptTypeLabel, 'Nota de crédito');
     expect(data.notes, contains('NCF modificado: B0100000050'));
