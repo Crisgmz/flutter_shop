@@ -21,6 +21,9 @@ const _saleRow = {
 
 /// Repositorio contra un PostgREST simulado. [historyRows] decide qué
 /// devuelve `sales_history_entries` según el filtro `or` de la petición.
+///
+/// Base SIN la migración 123: la búsqueda parcial cae a la vista. Con la 123
+/// va por la función (ver `sales_history_status_filter_test.dart`).
 (SalesHistoryRepository, List<Uri>) _repo(
   List<Object> Function(String? orFilter) historyRows,
 ) {
@@ -28,6 +31,14 @@ const _saleRow = {
   final http.Client mock = MockClient((request) async {
     requests.add(request.url);
     final path = request.url.path;
+    if (path.endsWith('/rpc/sales_history_entries_filtered')) {
+      return http.Response(
+        jsonEncode({'code': 'PGRST202', 'message': 'Could not find'}),
+        404,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+        request: request,
+      );
+    }
     final Object body = path.endsWith('/rpc/current_branch_id')
         ? 'b1'
         : path.endsWith('/sales_history_entries')

@@ -172,14 +172,16 @@ class SalesHistoryFilter {
 }
 
 /// Consulta de `sales_history_entries` ya resuelta para un filtro: la caja
-/// traducida a sus sesiones y la búsqueda a condiciones `or`. Se arma una
-/// vez y sirve para todas las páginas (ver `_prepareQuery`).
+/// traducida a sus sesiones y la búsqueda a condiciones `or` (exacta) o a
+/// texto parcial. Se arma una vez y sirve para todas las páginas (ver
+/// `_prepareQuery`).
 class _EntriesQuery {
   const _EntriesQuery({
     required this.branchId,
     required this.filter,
     this.sessionIds,
     this.search,
+    this.partialText,
   });
 
   final String branchId;
@@ -187,11 +189,22 @@ class _EntriesQuery {
   final List<String>? sessionIds;
   final List<String>? search;
 
+  /// Búsqueda parcial (número, NCF o IMEI): va por la función de la
+  /// migración 123.
+  final String? partialText;
+
   _EntriesQuery withSearch(List<String> conditions) => _EntriesQuery(
         branchId: branchId,
         filter: filter,
         sessionIds: sessionIds,
         search: conditions,
+      );
+
+  _EntriesQuery withPartialText(String text) => _EntriesQuery(
+        branchId: branchId,
+        filter: filter,
+        sessionIds: sessionIds,
+        partialText: text,
       );
 }
 
@@ -294,7 +307,7 @@ class SalesHistoryRepository {
     // para el IMEI (`@>`): esas búsquedas recorren todo el historial y en un
     // negocio grande morían por tiempo (57014). Un número de documento o un
     // NCF completo se busca EXACTO, que sí va por índice; solo si no aparece
-    // se cae a la búsqueda parcial de siempre.
+    // se busca parcial, por la función de la migración 123.
     final search = filter.search.trim();
     if (search.isEmpty) return base;
     if (_proformaPattern.hasMatch(search)) {
@@ -308,7 +321,7 @@ class SalesHistoryRepository {
       final exact = base.withSearch(['doc_number.eq.$upper', 'ncf.eq.$upper']);
       if ((await _fetchEntries(exact, 0, 0)).isNotEmpty) return exact;
     }
-    return base.withSearch(await _partialSearchConditions(branchId, search));
+    return base.withPartialText(search);
   }
 
   /// Filas [from]..[to] (inclusive) de la vista, de la más nueva a la más
@@ -319,8 +332,22 @@ class SalesHistoryRepository {
     int to,
   ) async {
     final filter = q.filter;
-    if (q.search == null &&
-        (filter.statuses.isNotEmpty || filter.proformaOnly) &&
+    final partialText = q.partialText;
+    if (partialText != null) {
+      if (_searchRpcAvailable) {
+        try {
+          return await _fetchEntriesFiltered(q, from, to, search: partialText);
+        } on PostgrestException catch (e) {
+          // Sin la migración 123 se busca en la vista como antes.
+          if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+          _searchRpcAvailable = false;
+        }
+      }
+      q = q.withSearch(await _partialSearchConditions(q.branchId, partialText));
+    } else if (q.search == null &&
+        (filter.statuses.isNotEmpty ||
+            filter.proformaOnly ||
+            q.sessionIds != null) &&
         _filteredRpcAvailable) {
       try {
         return await _fetchEntriesFiltered(q, from, to);
@@ -372,15 +399,22 @@ class SalesHistoryRepository {
   /// `false` cuando la base no tiene la migración 121.
   bool _filteredRpcAvailable = true;
 
-  /// Filtro por estado o proformas (sin búsqueda). Por la vista, la RLS
-  /// revisaba el acceso venta por venta antes de poder filtrar el estado:
-  /// "Pendientes" recorría todo el historial y moría por tiempo (57014,
-  /// PROLICOR). La función revisa el acceso una vez (migración 121).
+  /// `false` cuando la base no tiene la migración 123 (búsqueda parcial).
+  bool _searchRpcAvailable = true;
+
+  /// Filtro por estado, proformas o caja (sin búsqueda). Por la vista, la RLS
+  /// revisaba el acceso venta por venta antes de poder filtrar: "Pendientes"
+  /// recorría todo el historial y moría por tiempo (57014, PROLICOR); la caja
+  /// sola tardaba 1.2 s. La función revisa el acceso una vez (migración 121).
+  /// Con [search], también la búsqueda parcial: "023168" tardaba 4 s
+  /// (migración 123). Sin búsqueda no se manda `p_search`, para que funcione
+  /// con la 121 sola.
   Future<List<Map<String, dynamic>>> _fetchEntriesFiltered(
     _EntriesQuery q,
     int from,
-    int to,
-  ) async {
+    int to, {
+    String? search,
+  }) async {
     final filter = q.filter;
     final rows = await _client.rpc(
       'sales_history_entries_filtered',
@@ -393,6 +427,7 @@ class SalesHistoryRepository {
         'p_session_ids': q.sessionIds,
         'p_offset': from,
         'p_limit': to - from + 1,
+        'p_search': ?search,
       },
     );
     return (rows as List)
