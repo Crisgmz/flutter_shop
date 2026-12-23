@@ -655,6 +655,28 @@ class SalesRepository {
     }
   }
 
+  /// ¿La sucursal puede sacar un B04 ahora? Secuencia de nota de crédito
+  /// serie B activa, vigente y con números. Sin ella la devolución de una
+  /// factura con NCF queda sin nota de crédito (migración 124).
+  Future<bool> b04SequenceAvailable() async {
+    final branchId = await _currentBranchId();
+    if (branchId == null) return false;
+    final rows = await _client
+        .from('vw_ncf_stock')
+        .select('prefix, remaining, is_expired, status')
+        .eq('branch_id', branchId)
+        .eq('receipt_type', 'credit_note')
+        .eq('is_active', true);
+    return rows.any((raw) {
+      final row = Map<String, dynamic>.from(raw as Map);
+      final remaining = row['remaining'];
+      return (row['prefix'] ?? '').toString().toUpperCase().startsWith('B04') &&
+          row['is_expired'] != true &&
+          (row['status'] ?? 'active') == 'active' &&
+          (remaining == null || (remaining as num) > 0);
+    });
+  }
+
   /// Si la base ya tiene el saldo a favor (migración 98). Sin ella, una
   /// devolución con nota de crédito no le dejaría saldo al cliente.
   Future<bool> creditNotesReady() async {
@@ -986,35 +1008,70 @@ class SalesRepository {
   /// [allowPending] es opt-in (default false, para no cambiar el resto de los
   /// call-sites): lo usa el historial para imprimir una CUENTA GUARDADA
   /// (`pending`), que sale sin NCF y sin pagos.
+  ///
+  /// [voidCreditNote]: en vez de la factura, la NOTA DE CRÉDITO B04 con que
+  /// se anuló la venta (migración 129): mismos artículos, el B04 y el NCF que
+  /// modifica. Null si la venta no está anulada con B04.
   Future<PreparedPrintJobData?> prepareCompletedSalePrintJob({
     required String saleId,
     PrintPaperSize paperSize = PrintPaperSize.thermal80mm,
     bool allowPending = false,
+    bool voidCreditNote = false,
   }) async {
-    final saleRows = await _client
-        .from('sales')
-        .select(
-          'id, branch_id, sale_number, sale_date, receipt_type, status, ncf, notes, '
-          'subtotal, discount_amount, tax_amount, total_amount, paid_amount, balance_due, '
-          'change_amount, service_charge_amount, taxable_amount, exempt_amount, '
-          'client_id, cashier_id, seller_id, cash_session_id, '
-          'invoice_project, invoice_location, invoice_concept',
-        )
-        .eq('id', saleId)
-        .limit(1);
+    final List<dynamic> saleRows;
+    try {
+      saleRows = await _client
+          .from('sales')
+          .select(
+            'id, branch_id, sale_number, sale_date, receipt_type, status, ncf, notes, '
+            'subtotal, discount_amount, tax_amount, total_amount, paid_amount, balance_due, '
+            'change_amount, service_charge_amount, taxable_amount, exempt_amount, '
+            'client_id, cashier_id, seller_id, cash_session_id, '
+            'invoice_project, invoice_location, invoice_concept'
+            // Columnas de la migración 129: solo si se piden, para que la
+            // factura normal no dependa de ella.
+            '${voidCreditNote ? ', void_credit_note_id, void_credit_note_ncf, '
+                'void_credit_note_at' : ''}',
+          )
+          .eq('id', saleId)
+          .limit(1);
+    } on PostgrestException catch (error) {
+      if (voidCreditNote && error.code == '42703') return null;
+      rethrow;
+    }
 
     if (saleRows.isEmpty) return null;
 
     final sale = Map<String, dynamic>.from(saleRows.first as Map);
     final status = (sale['status'] ?? '').toString().trim().toLowerCase();
+    final voidNcf = _nullIfEmpty(sale['void_credit_note_ncf']?.toString());
     // Permitimos imprimir ventas pagadas y a crédito. Las cuentas GUARDADAS
-    // (`pending`) solo cuando el caller lo pide explícitamente.
-    final printableStatus =
-        status == 'completed' ||
-        status == 'credit' ||
-        (allowPending && status == 'pending');
+    // (`pending`) solo cuando el caller lo pide explícitamente; la anulada,
+    // solo su nota de crédito.
+    final printableStatus = voidCreditNote
+        ? status == 'voided' && voidNcf != null
+        : status == 'completed' ||
+            status == 'credit' ||
+            (allowPending && status == 'pending');
     if (!printableStatus) {
       return null;
+    }
+
+    // Montos de la B04: los del comprobante, que ya descuentan lo que
+    // rebajaron devoluciones con B04 de esta venta.
+    Map<String, dynamic>? voidNote;
+    if (voidCreditNote) {
+      final noteId = _nullIfEmpty(sale['void_credit_note_id']?.toString());
+      if (noteId != null) {
+        final noteRows = await _client
+            .from('fiscal_documents')
+            .select('subtotal, tax_amount, total_amount, issued_at')
+            .eq('id', noteId)
+            .limit(1);
+        if (noteRows.isNotEmpty) {
+          voidNote = Map<String, dynamic>.from(noteRows.first as Map);
+        }
+      }
     }
 
     final branchId = (sale['branch_id'] ?? '').toString();
@@ -1150,8 +1207,10 @@ class SalesRepository {
     // del NCF impreso.
     final ncfValidUntil = await _resolveNcfValidUntil(
       branchId: branchId,
-      receiptType: (sale['receipt_type'] ?? '').toString(),
-      ncf: saleNcf,
+      receiptType: voidCreditNote
+          ? 'credit_note'
+          : (sale['receipt_type'] ?? '').toString(),
+      ncf: voidNcf ?? saleNcf,
     );
 
     final paymentRows = await _client
@@ -1167,15 +1226,35 @@ class SalesRepository {
         ? await _proformaNumber(saleId)
         : null;
 
+    final saleNumber = (sale['sale_number'] ?? '').toString();
+    final notes = voidCreditNote
+        ? [
+            'NCF modificado: $saleNcf'
+                '${saleNumber.isEmpty ? '' : ' (factura $saleNumber)'}',
+            'Anulación de la venta',
+          ].join('\n')
+        : sale['notes']?.toString();
+    double amount(String key) => _toDouble((voidNote ?? sale)[key]);
+    final totalAmount = amount('total_amount');
+
     final saleSource = SalePrintSource(
       saleId: (sale['id'] ?? saleId).toString(),
       branchId: branchId,
-      saleNumber: (sale['sale_number'] ?? '').toString(),
+      saleNumber: saleNumber,
       status: (sale['status'] ?? '').toString(),
-      saleDate:
-          DateTime.tryParse((sale['sale_date'] ?? '').toString()) ??
+      isCreditNote: voidCreditNote,
+      refundMethod: voidCreditNote ? 'void' : null,
+      saleDate: DateTime.tryParse(
+            ((voidCreditNote
+                        ? sale['void_credit_note_at']
+                        : sale['sale_date']) ??
+                    '')
+                .toString(),
+          ) ??
           DateTime.now(),
-      receiptType: (sale['receipt_type'] ?? '').toString(),
+      receiptType: voidCreditNote
+          ? 'credit_note'
+          : (sale['receipt_type'] ?? '').toString(),
       proformaNumber: proformaNumber,
       branchName: documentBusinessName(
         companyName: settings['company_name'],
@@ -1213,10 +1292,10 @@ class SalesRepository {
       clientPhone: client['phone']?.toString(),
       clientEmail: client['email']?.toString(),
       cashierName: cashierName,
-      ncf: sale['ncf']?.toString(),
+      ncf: voidNcf ?? sale['ncf']?.toString(),
       ncfValidUntil: ncfValidUntil,
       ecf: ecfData,
-      notes: sale['notes']?.toString(),
+      notes: notes,
       classicA4: classicA4,
       companyTagline: _firstNonEmpty([settings['company_tagline']]),
       stampBytes: stampBytes,
@@ -1272,14 +1351,18 @@ class SalesRepository {
             ),
           )
           .toList(growable: false),
-      subtotal: _toDouble(sale['subtotal']),
-      discountAmount: _toDouble(sale['discount_amount']),
-      serviceChargeAmount: _toDouble(sale['service_charge_amount']),
-      taxAmount: _toDouble(sale['tax_amount']),
-      totalAmount: _toDouble(sale['total_amount']),
-      paidAmount: _toDouble(sale['paid_amount']),
-      balanceDue: _toDouble(sale['balance_due']),
+      subtotal: amount('subtotal'),
+      discountAmount:
+          voidCreditNote ? 0 : _toDouble(sale['discount_amount']),
+      serviceChargeAmount:
+          voidCreditNote ? 0 : _toDouble(sale['service_charge_amount']),
+      taxAmount: amount('tax_amount'),
+      totalAmount: totalAmount,
+      // La nota de crédito no tiene cobro ni saldo: anula la factura entera.
+      paidAmount: voidCreditNote ? totalAmount : _toDouble(sale['paid_amount']),
+      balanceDue: voidCreditNote ? 0 : _toDouble(sale['balance_due']),
       changeAmount: () {
+        if (voidCreditNote) return null;
         // Cambio devuelto: lo guarda el backend en change_amount (sobrepago).
         final stored = _toDouble(sale['change_amount']);
         if (stored > 0) return stored;
@@ -1811,7 +1894,7 @@ class SalesRepository {
     // 1) Número de venta exacto.
     var rows = await _client
         .from('sales')
-        .select('id, sale_number, client_id, status, total_amount')
+        .select('id, sale_number, client_id, status, total_amount, ncf')
         .eq('branch_id', branchId)
         .eq('sale_number', cleaned)
         .limit(1);
@@ -1820,7 +1903,7 @@ class SalesRepository {
     if (rows.isEmpty) {
       rows = await _client
           .from('sales')
-          .select('id, sale_number, client_id, status, total_amount')
+          .select('id, sale_number, client_id, status, total_amount, ncf')
           .eq('branch_id', branchId)
           .eq('ncf', cleaned)
           .limit(1);
@@ -1842,7 +1925,7 @@ class SalesRepository {
         if (saleId != null && saleId.isNotEmpty) {
           rows = await _client
               .from('sales')
-              .select('id, sale_number, client_id, status, total_amount')
+              .select('id, sale_number, client_id, status, total_amount, ncf')
               .eq('branch_id', branchId)
               .eq('id', saleId)
               .limit(1);
@@ -1899,6 +1982,7 @@ class SalesRepository {
       status: (sale['status'] ?? '').toString(),
       totalAmount: _toDoubleResult(sale['total_amount']),
       items: items,
+      ncf: _nullIfEmpty(sale['ncf']?.toString()),
     );
   }
 
@@ -2185,11 +2269,15 @@ class SaleLookupResult {
     required this.totalAmount,
     required this.items,
     this.clientId,
+    this.ncf,
   });
 
   final String saleId;
   final String saleNumber;
   final String? clientId;
+
+  /// NCF de la venta: decide si la devolución lleva B04.
+  final String? ncf;
 
   /// `'completed' | 'credit' | 'voided' | ...` (enum `sale_status`).
   final String status;

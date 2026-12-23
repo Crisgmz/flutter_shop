@@ -105,6 +105,33 @@ class TaxSaleRecord {
     );
   }
 
+  /// Nota de crédito B04 con que se anuló una venta (migración 129): montos
+  /// del comprobante en negativo, en la fecha de la anulación.
+  factory TaxSaleRecord.fromVoidCreditNoteMap(Map<String, dynamic> map) {
+    final client = Map<String, dynamic>.from(
+      (map['clients'] as Map?) ?? const <String, dynamic>{},
+    );
+    final document = client['document_number']?.toString().trim() ?? '';
+    final note = Map<String, dynamic>.from(
+      (map['void_fd'] as Map?) ?? map,
+    );
+    return TaxSaleRecord(
+      saleDate:
+          DateTime.tryParse((map['void_credit_note_at'] ?? '').toString()) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      clientName: (client['full_name'] ?? 'Cliente contado').toString(),
+      receiptType: 'credit_note',
+      ncf: map['void_credit_note_ncf']?.toString(),
+      totalAmount: -_toDouble(note['total_amount']),
+      taxAmount: -_toDouble(note['tax_amount']),
+      dgiiStatus: '',
+      clientDocument: document.isEmpty ? null : document,
+      saleNumber: map['sale_number']?.toString(),
+      status: 'voided',
+      modifiedNcf: map['ncf']?.toString(),
+    );
+  }
+
   /// Fila de `returns` con nota de crédito (migración 124).
   factory TaxSaleRecord.fromCreditNoteMap(Map<String, dynamic> map) {
     final client = Map<String, dynamic>.from(
@@ -254,12 +281,14 @@ class TaxesRepository {
       _fetchPurchases(branchId, range),
       _fetchNcf(branchId),
       _fetchCreditNotes(branchId, range),
+      _fetchVoidCreditNotes(branchId, range),
     ]);
 
     // Las notas de crédito (B04) van entre las ventas, por fecha.
     final sales = [
       ...futures[0] as List<TaxSaleRecord>,
       ...futures[3] as List<TaxSaleRecord>,
+      ...futures[4] as List<TaxSaleRecord>,
     ]..sort((a, b) => b.saleDate.compareTo(a.saleDate));
     final purchases = futures[1] as List<TaxPurchaseRecord>;
     final ncfItems = futures[2] as List<NcfTaxItem>;
@@ -414,6 +443,58 @@ class TaxesRepository {
       ];
     } on PostgrestException catch (error) {
       if (error.code == '42703') return const [];
+      rethrow;
+    }
+  }
+
+  /// Ventas anuladas con nota de crédito B04 (migración 129). La factura
+  /// sigue en el mes en que se vendió (fue una venta válida) y la B04 la
+  /// rebaja en el mes de la anulación, como hace `dgii_607_data`. Sin la
+  /// migración la columna no existe (42703): ninguna.
+  Future<List<TaxSaleRecord>> _fetchVoidCreditNotes(
+    String branchId,
+    TaxesDateRange range,
+  ) async {
+    final startIso = _atStartOfDay(range.start).toUtc().toIso8601String();
+    final endIso = _atEndExclusive(range.end).toUtc().toIso8601String();
+    const noteColumns =
+        'void_credit_note_ncf, void_credit_note_at, '
+        'void_fd:fiscal_documents!sales_void_credit_note_id_fkey'
+        '(subtotal, tax_amount, total_amount)';
+    try {
+      // Una tras otra: en paralelo el 42703 llega envuelto y no se reconoce.
+      final invoices = await _client
+          .from('sales')
+          .select('$_saleColumns, $noteColumns')
+          .eq('branch_id', branchId)
+          .eq('status', 'voided')
+          .not('void_credit_note_ncf', 'is', null)
+          .gte('sale_date', startIso)
+          .lt('sale_date', endIso)
+          .limit(1000);
+      final notes = await _client
+          .from('sales')
+          .select('$_saleColumns, $noteColumns')
+          .eq('branch_id', branchId)
+          .not('void_credit_note_ncf', 'is', null)
+          .gte('void_credit_note_at', startIso)
+          .lt('void_credit_note_at', endIso)
+          .limit(1000);
+      return [
+        // La factura cuenta como la venta cobrada que fue (sus pagos se
+        // borraron al anular: el desglose la toma como efectivo).
+        for (final raw in invoices)
+          TaxSaleRecord.fromMap({
+            ...Map<String, dynamic>.from(raw as Map),
+            'status': 'completed',
+          }),
+        for (final raw in notes)
+          TaxSaleRecord.fromVoidCreditNoteMap(
+            Map<String, dynamic>.from(raw as Map),
+          ),
+      ];
+    } on PostgrestException catch (error) {
+      if (error.code == '42703' || error.code == 'PGRST200') return const [];
       rethrow;
     }
   }

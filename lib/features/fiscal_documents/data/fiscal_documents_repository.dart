@@ -107,9 +107,12 @@ class FiscalDocument implements FiscalSummarySource {
   bool get isVoided => voidedAt != null;
 
   /// Anulado como comprobante o anulada la venta. "Anular venta" no marca el
-  /// comprobante, así que hay que mirar las dos cosas.
+  /// comprobante, así que hay que mirar las dos cosas. Una nota de crédito
+  /// no: la B04 con que se anula la venta (migración 129) apunta a esa venta
+  /// anulada y sigue vigente.
   @override
-  bool get isCancelled => isVoided || saleStatus == 'voided';
+  bool get isCancelled =>
+      isVoided || (receiptType != 'credit_note' && saleStatus == 'voided');
 
   /// Cómo se pagó la factura al venderla (ver [salePaymentBreakdown]).
   /// Vacío si el comprobante no tiene venta asociada.

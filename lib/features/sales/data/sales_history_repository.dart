@@ -746,6 +746,41 @@ class SalesHistoryRepository {
     );
   }
 
+  /// Anula la venta (stock, IMEIs y pagos, como [voidSaleWithStockReturn]) y
+  /// dice qué nota de crédito quedó (migración 129): la E34 de una e-CF sale
+  /// sola; con [issueCreditNote] una venta B01/B02/B14/B15/B16 saca su B04.
+  /// Sin secuencia B04 la base no anula nada y lanza el aviso.
+  ///
+  /// Sin la migración 129 anula como antes, salvo que se pida la B04: eso no
+  /// se puede hacer sin ella.
+  Future<VoidSaleResult> voidSale(
+    String saleId, {
+    bool issueCreditNote = false,
+  }) async {
+    try {
+      final result = await _client.rpc(
+        'void_sale_with_credit_note',
+        params: {
+          'p_sale_id': saleId,
+          'p_issue_credit_note': issueCreditNote,
+        },
+      );
+      return VoidSaleResult.fromMap(
+        result is Map ? Map<String, dynamic>.from(result) : const {},
+      );
+    } on PostgrestException catch (e) {
+      if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+      if (issueCreditNote) {
+        throw Exception(
+          'Falta actualizar la base (migración 129) para emitir la nota de '
+          'crédito B04. La venta no se anuló.',
+        );
+      }
+      await voidSaleWithStockReturn(saleId);
+      return const VoidSaleResult();
+    }
+  }
+
   /// Actualiza notas y/o cliente de una venta. No toca items ni totales.
   Future<void> updateSaleMetadata({
     required String saleId,
@@ -931,6 +966,66 @@ class SalesHistoryRepository {
       taxAmount: _d(ret['tax_amount']),
       paymentMethod: _s(ret['refund_method']),
     );
+  }
+
+  /// Lo que hace falta para decidir si una devolución sin comprobante puede
+  /// llevar B04: su fecha y la factura que modifica (número y NCF).
+  Future<ReturnCreditNoteInfo?> fetchReturnCreditNoteInfo(
+    String returnId,
+  ) async {
+    final rows = await _client
+        .from('returns')
+        .select('return_number, return_date, ncf, original_sale_id')
+        .eq('id', returnId)
+        .limit(1);
+    if (rows.isEmpty) return null;
+    final ret = Map<String, dynamic>.from(rows.first as Map);
+    final saleId = ret['original_sale_id']?.toString();
+    Map<String, dynamic> sale = const {};
+    if (saleId != null && saleId.isNotEmpty) {
+      final saleRows = await _client
+          .from('sales')
+          .select('sale_number, ncf')
+          .eq('id', saleId)
+          .limit(1);
+      if (saleRows.isNotEmpty) {
+        sale = Map<String, dynamic>.from(saleRows.first as Map);
+      }
+    }
+    String? text(Object? value) {
+      final s = value?.toString().trim() ?? '';
+      return s.isEmpty ? null : s;
+    }
+
+    return ReturnCreditNoteInfo(
+      returnNumber: text(ret['return_number']) ?? '',
+      returnDate: DateTime.tryParse(ret['return_date']?.toString() ?? ''),
+      ncf: text(ret['ncf']),
+      originalSaleNumber: text(sale['sale_number']),
+      originalNcf: text(sale['ncf']),
+    );
+  }
+
+  /// Le pone el B04 que le faltó a una devolución de factura con NCF de papel
+  /// (migración 129; admin o supervisor). Sale con la fecha de la devolución.
+  /// Devuelve el NCF asignado.
+  Future<String> assignReturnCreditNote(String returnId) async {
+    try {
+      final result = await _client.rpc(
+        'assign_return_credit_note',
+        params: {'p_return_id': returnId},
+      );
+      final ncf = result is Map ? result['ncf']?.toString() : null;
+      if (ncf == null || ncf.isEmpty) {
+        throw Exception('La base no devolvió el NCF asignado.');
+      }
+      return ncf;
+    } on PostgrestException catch (e) {
+      if (e.code != 'PGRST202' && e.code != '42883') rethrow;
+      throw Exception(
+        'Falta actualizar la base (migración 129) para asignar el B04.',
+      );
+    }
   }
 
   /// Corrige una devolución (migración 126; solo admin o supervisor).
@@ -1228,6 +1323,70 @@ class ReturnEditLine {
         'unit_price': unitPrice,
         'imeis': imeis,
       };
+}
+
+/// Qué nota de crédito dejó la anulación (`void_sale_with_credit_note`,
+/// migración 129). Sin nota: [kind] null.
+class VoidSaleResult {
+  const VoidSaleResult({
+    this.kind,
+    this.status,
+    this.ncf,
+    this.reason,
+    this.modifiedNcf,
+  });
+
+  factory VoidSaleResult.fromMap(Map<String, dynamic> map) {
+    final note = map['credit_note'];
+    if (note is! Map) return const VoidSaleResult();
+    String? text(Object? value) {
+      final s = value?.toString().trim() ?? '';
+      return s.isEmpty ? null : s;
+    }
+
+    return VoidSaleResult(
+      kind: text(note['kind']),
+      status: text(note['status']),
+      ncf: text(note['ncf']),
+      reason: text(note['reason']),
+      modifiedNcf: text(note['ncf_modificado']),
+    );
+  }
+
+  /// `B04` o `E34`.
+  final String? kind;
+
+  /// `issued`, `already_issued`, `no_sequence`, `uncertain`,
+  /// `not_applicable` (con [reason]: `no_enviado`, `rechazado`…) o
+  /// `not_found`.
+  final String? status;
+  final String? ncf;
+  final String? reason;
+
+  /// El NCF de la venta que la B04 modifica.
+  final String? modifiedNcf;
+
+  bool get issued =>
+      ncf != null && (status == 'issued' || status == 'already_issued');
+}
+
+/// Devolución y la factura que modifica, para asignarle el B04 después.
+class ReturnCreditNoteInfo {
+  const ReturnCreditNoteInfo({
+    required this.returnNumber,
+    this.returnDate,
+    this.ncf,
+    this.originalSaleNumber,
+    this.originalNcf,
+  });
+
+  final String returnNumber;
+  final DateTime? returnDate;
+
+  /// NCF que ya tiene la devolución (null = sin comprobante).
+  final String? ncf;
+  final String? originalSaleNumber;
+  final String? originalNcf;
 }
 
 class ReturnEditResult {

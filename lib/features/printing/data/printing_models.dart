@@ -324,6 +324,8 @@ class PrintEcfData {
 String returnDocumentTitle(String? refundMethod) => switch (refundMethod) {
       'cash' => 'DEVOLUCIÓN DE EFECTIVO',
       'credit_note' => 'NOTA DE CRÉDITO O CONSUMIR',
+      // Nota de crédito B04 con que se anuló la venta (migración 129).
+      'void' => 'NOTA DE CRÉDITO',
       _ => 'DEVOLUCIÓN',
     };
 

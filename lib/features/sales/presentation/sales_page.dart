@@ -36,6 +36,7 @@ import '../domain/sale_checkout_service.dart'
         kProformaReceiptType,
         receiptTypeNeedsFiscalClient,
         toCents;
+import 'credit_note_rules.dart' show returnCarriesB04;
 import 'pos_scan_listener.dart';
 import 'sale_invoice_details_fields.dart';
 import 'sales_history_providers.dart';
@@ -122,6 +123,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
   /// a crédito ni inferir los IMEIs devueltos.
   String? _returnOriginalSaleId;
   String? _returnOriginalSaleNumber;
+  String? _returnOriginalNcf;
 
   /// IMEIs que traía cada línea de la venta original cargada para devolver
   /// (product_id → IMEIs vendidos). Es el catálogo del selector: permite que
@@ -195,6 +197,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     _reopenedHeldSaleId = draft.heldSaleId;
     _returnOriginalSaleId = draft.returnOriginalSaleId;
     _returnOriginalSaleNumber = draft.returnOriginalSaleNumber;
+    _returnOriginalNcf = draft.returnOriginalNcf;
     _sellerId = draft.sellerId;
   }
 
@@ -226,6 +229,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       heldSaleId: _reopenedHeldSaleId,
       returnOriginalSaleId: _returnOriginalSaleId,
       returnOriginalSaleNumber: _returnOriginalSaleNumber,
+      returnOriginalNcf: _returnOriginalNcf,
       sellerId: _sellerId,
     );
     ref.read(saleDraftProvider.notifier).state = draft;
@@ -564,6 +568,14 @@ class _SalesPageState extends ConsumerState<SalesPage> {
                         clientTierLabel: _clientTierLabel(),
                         onChanged: _onPriceTierChanged,
                       ),
+                    // En devolución no se elige comprobante: lo decide la
+                    // venta original (B04 si tenía NCF de papel).
+                    if (isReturnMode)
+                      _ReturnReceiptLabel(
+                        originalNcf: _returnOriginalNcf,
+                        hasOriginalSale: _returnOriginalSaleId != null,
+                      )
+                    else
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       height: 32,
@@ -1617,6 +1629,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       _reopenedHeldSaleId = null;
       _returnOriginalSaleId = null;
       _returnOriginalSaleNumber = null;
+      _returnOriginalNcf = null;
       _returnOriginalImeis.clear();
       _sellerId = null;
       _saleNumberController.clear();
@@ -2097,6 +2110,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     setState(() {
       _returnOriginalSaleId = null;
       _returnOriginalSaleNumber = null;
+      _returnOriginalNcf = null;
       _returnOriginalImeis.clear();
       _saleNumberController.clear();
     });
@@ -2174,6 +2188,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
         // del cliente a crédito ni sabe de qué venta salieron los IMEIs.
         _returnOriginalSaleId = result.saleId;
         _returnOriginalSaleNumber = result.saleNumber;
+        _returnOriginalNcf = result.ncf;
         // Cliente original si aplica
         if (result.clientId != null && result.clientId!.isNotEmpty) {
           _clientId = result.clientId;
@@ -2281,6 +2296,9 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     );
     if (refundMethod == null || !mounted) return;
 
+    // Devolución registrada: se imprime después, fuera del try, para que un
+    // fallo al preparar el papel no parezca un fallo de la devolución.
+    String? processedReturnId;
     setState(() => _isSubmitting = true);
     try {
       final repo = ref.read(salesRepositoryProvider);
@@ -2297,6 +2315,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
         ),
       );
 
+      if (result.returnId.isNotEmpty) processedReturnId = result.returnId;
       _clearCart();
       ref.invalidate(salesProductsProvider);
       // El esperado en caja cambió: refrescar la pantalla de caja.
@@ -2357,6 +2376,31 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
+    }
+
+    // El comprobante de la devolución, como la factura al vender: con su
+    // B04 y el NCF que modifica si la factura tenía NCF de papel. Respeta
+    // "Imprimir al vender" y la impresión directa.
+    final printAfterSale = ref
+            .read(appSettingsProvider)
+            .valueOrNull
+            ?.receiptPrintAfterSale ??
+        true;
+    if (processedReturnId == null || !printAfterSale || !mounted) return;
+    try {
+      final job = await ref
+          .read(salesRepositoryProvider)
+          .prepareReturnPrintJob(returnId: processedReturnId);
+      if (job != null && mounted) await PrintReceiptDialog.show(context, job);
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.error(
+          context,
+          'La devolución quedó registrada, pero no se pudo preparar su '
+          'comprobante. Imprímelo desde el historial',
+          e,
+        );
+      }
     }
   }
 }
@@ -3435,6 +3479,72 @@ class _PosModeToggle extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// En modo devolución, en lugar del selector de comprobante: qué va a
+/// emitir la devolución. Factura con NCF de papel → "Nota de crédito (B04)"
+/// (o el aviso si la sucursal no tiene secuencia B04); si no, devolución sin
+/// NCF.
+class _ReturnReceiptLabel extends ConsumerWidget {
+  const _ReturnReceiptLabel({
+    required this.originalNcf,
+    required this.hasOriginalSale,
+  });
+
+  final String? originalNcf;
+  final bool hasOriginalSale;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ncf = originalNcf?.trim() ?? '';
+    final String text;
+    final String tooltip;
+    final Color color;
+    if (returnCarriesB04(ncf)) {
+      final available =
+          ref.watch(b04SequenceAvailableProvider).valueOrNull ?? true;
+      if (available) {
+        text = 'Nota de crédito (B04)';
+        tooltip = 'La devolución lleva un B04 que modifica el $ncf.';
+        color = AppTokens.destructive;
+      } else {
+        text = 'Sin B04: falta secuencia';
+        tooltip = 'La factura tiene el NCF $ncf, pero no hay secuencia B04 '
+            'disponible: la devolución quedará sin nota de crédito. '
+            'Agrégala en Configuración › NCF.';
+        color = AppTokens.warning;
+      }
+    } else {
+      text = 'Devolución (sin NCF)';
+      tooltip = !hasOriginalSale
+          ? 'Busca la venta original: si tiene NCF B01/B02, la devolución '
+              'lleva nota de crédito B04.'
+          : ncf.toUpperCase().startsWith('E')
+              ? 'Factura electrónica: la devolución no lleva B04.'
+              : 'La venta original no tiene comprobante fiscal.';
+      color = AppTokens.mutedForeground;
+    }
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ),
     );
   }
 }

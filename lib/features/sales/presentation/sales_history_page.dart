@@ -10,6 +10,7 @@ import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
 import '../../../shared/widgets/pagination_bar.dart';
 import '../../../shared/widgets/print_receipt_dialog.dart';
+import '../../../shared/widgets/app_snackbar.dart' show friendlyErrorMessage;
 import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../cash_register/presentation/cash_register_filter_chip.dart';
@@ -32,6 +33,7 @@ import 'sales_history_export.dart';
 import 'return_edit_dialog.dart';
 import 'sales_history_providers.dart';
 import 'sales_providers.dart';
+import 'credit_note_rules.dart';
 
 class SalesHistoryPage extends ConsumerStatefulWidget {
   const SalesHistoryPage({super.key});
@@ -586,6 +588,15 @@ class _RowActions extends ConsumerWidget {
               visualDensity: VisualDensity.compact,
               onPressed: () => _editReturn(context, ref, row),
             ),
+          // Sin comprobante: si la factura tenía NCF de papel, se le puede
+          // poner el B04 que no salió (migración 129).
+          if (canEditReturn && (row.ncf ?? '').trim().isEmpty)
+            IconButton(
+              tooltip: 'Asignar comprobante B04',
+              icon: const Icon(Icons.receipt_long_outlined, size: 18),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _assignReturnB04(context, ref, row),
+            ),
         ],
       );
     }
@@ -659,11 +670,14 @@ class _RowActions extends ConsumerWidget {
           visualDensity: VisualDensity.compact,
           onPressed: () => _showDetail(context, ref, row),
         ),
+        // Anulada: lo que se imprime es su nota de crédito B04, si la tiene.
         IconButton(
-          tooltip: 'Reimprimir',
+          tooltip: isVoided ? 'Imprimir nota de crédito' : 'Reimprimir',
           icon: const Icon(Icons.print_outlined, size: 18),
           visualDensity: VisualDensity.compact,
-          onPressed: () => _reprint(context, ref, row.id),
+          onPressed: () => isVoided
+              ? _printSaleDocument(context, ref, row.id, voidCreditNote: true)
+              : _reprint(context, ref, row.id),
         ),
         if (!isVoided)
           IconButton(
@@ -835,7 +849,12 @@ class _RowActions extends ConsumerWidget {
     final saleLabel = row.saleNumber.isEmpty
         ? row.id.substring(0, 8)
         : row.saleNumber;
-    final confirmed = await showDialog<bool>(
+    final ncf = (row.ncf ?? '').trim().toUpperCase();
+    // e-CF: la E34 sale sola al anular (migración 107).
+    final isElectronic = ncf.startsWith('E');
+    // Papel con cliente que usa el NCF: se pregunta si va B04 (migración 129).
+    final asksCreditNote = voidAsksCreditNote(ncf);
+    final choice = await showDialog<_VoidChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Anular venta'),
@@ -844,38 +863,103 @@ class _RowActions extends ConsumerWidget {
           'Esto va a:\n'
           '• Devolver el stock de los productos vendidos\n'
           '• Borrar los pagos asociados\n'
-          '• Marcar la venta como anulada (sale_status = voided)\n\n'
-          'La acción no se puede deshacer.',
+          '• Marcar la venta como anulada\n'
+          '${isElectronic ? '• Emitir la nota de crédito E34 y enviarla a la DGII\n' : ''}'
+          '\nLa acción no se puede deshacer.'
+          '${asksCreditNote ? '\n\nEsta venta tiene el comprobante $ncf. '
+              '¿Deseas emitir una nota de crédito B04 que lo anule?' : ''}',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancelar'),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTokens.error),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Anular venta'),
-          ),
+          if (asksCreditNote) ...[
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, _VoidChoice.plain),
+              child: const Text('Anular sin nota de crédito'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppTokens.error),
+              onPressed: () => Navigator.pop(ctx, _VoidChoice.withCreditNote),
+              child: const Text('Anular y emitir B04'),
+            ),
+          ] else
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppTokens.error),
+              onPressed: () => Navigator.pop(ctx, _VoidChoice.plain),
+              child: const Text('Anular venta'),
+            ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (choice == null) return;
 
+    final VoidSaleResult result;
     try {
-      await ref
-          .read(salesHistoryRepositoryProvider)
-          .voidSaleWithStockReturn(row.id);
-      ref.invalidate(salesHistoryPageProvider);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Venta anulada y stock devuelto.')),
-      );
+      result = await ref.read(salesHistoryRepositoryProvider).voidSale(
+            row.id,
+            issueCreditNote: choice == _VoidChoice.withCreditNote,
+          );
     } catch (error) {
       messenger.showSnackBar(
-        SnackBar(content: Text('No se pudo anular: $error')),
+        SnackBar(
+          content: Text('No se pudo anular: ${friendlyErrorMessage(error)}'),
+        ),
       );
+      return;
     }
+    ref.invalidate(salesHistoryPageProvider);
+
+    final message = voidResultMessage(result);
+    if (result.kind == 'B04' && result.issued) {
+      if (!context.mounted) return;
+      final print = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Venta anulada'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cerrar'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: const Text('Imprimir nota de crédito'),
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      );
+      if (print == true && context.mounted) {
+        await _printSaleDocument(context, ref, row.id, voidCreditNote: true);
+      }
+      return;
+    }
+    if (result.kind == 'E34' && !result.issued) {
+      // Falta la E34: hay que hacer algo (secuencia, confirmar la DGII).
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.warning_amber_rounded,
+              color: AppTokens.warning),
+          title: const Text('Venta anulada sin E34'),
+          content: Text(message),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendido'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
+
 
   Future<void> _showDetail(
     BuildContext context,
@@ -931,6 +1015,108 @@ class _RowActions extends ConsumerWidget {
     );
   }
 
+  /// Le pone a la devolución el B04 que no le salió al procesarla.
+  Future<void> _assignReturnB04(
+    BuildContext context,
+    WidgetRef ref,
+    SalesHistoryRow row,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = ref.read(salesHistoryRepositoryProvider);
+    final ReturnCreditNoteInfo? info;
+    try {
+      info = await repo.fetchReturnCreditNoteInfo(row.id);
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(friendlyErrorMessage(error))),
+      );
+      return;
+    }
+    if (info == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se encontró la devolución.')),
+      );
+      return;
+    }
+    final blocker = returnB04Blocker(info);
+    if (blocker != null) {
+      messenger.showSnackBar(SnackBar(content: Text(blocker)));
+      return;
+    }
+    if (!context.mounted) return;
+
+    final date = info.returnDate;
+    final late = returnB04IsLate(date, DateTime.now());
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Asignar comprobante B04'),
+        content: Text(
+          '¿Asignarle una nota de crédito B04 a la devolución '
+          '${info!.returnNumber}?\n\n'
+          '• Modifica el NCF ${info.originalNcf} de la factura '
+          '${info.originalSaleNumber}\n'
+          '• Sale con la fecha de la devolución'
+          '${date == null ? '' : ' (${formatDate(date)})'}\n'
+          '• Gasta un número de la secuencia B04'
+          '${late ? '\n\nOjo: la devolución es de un mes anterior. La B04 '
+              'va en el 607 de ese mes: si ya lo enviaste, hay que '
+              'rectificarlo.' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Asignar B04'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final String ncf;
+    try {
+      ncf = await repo.assignReturnCreditNote(row.id);
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('No se asignó el B04: ${friendlyErrorMessage(error)}'),
+        ),
+      );
+      return;
+    }
+    ref.invalidate(salesHistoryPageProvider);
+    ref.invalidate(salesHistoryDetailProvider((id: row.id, isReturn: true)));
+    if (!context.mounted) return;
+    final print = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('B04 asignado'),
+        content: Text(
+          'La devolución ${info!.returnNumber} ya tiene la nota de crédito '
+          '$ncf (modifica el ${info.originalNcf}).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cerrar'),
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.print_outlined, size: 18),
+            label: const Text('Imprimir nota de crédito'),
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (print == true && context.mounted) {
+      await _printReturn(context, ref, row.id);
+    }
+  }
+
   Future<void> _reprint(
     BuildContext context,
     WidgetRef ref,
@@ -971,6 +1157,9 @@ class _RowActions extends ConsumerWidget {
   }
 }
 
+/// Cómo se anula: sin nota de crédito, o con B04 (venta con NCF B01/B14/B15).
+enum _VoidChoice { plain, withCreditNote }
+
 /// Ancho mínimo de las columnas Total y Ganancia (16 px de padding por lado
 /// + espacio para "999,999.00").
 const double _amountColumnWidth = 116;
@@ -1003,13 +1192,15 @@ class _AmountCell extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────
 
 /// Reimprime una venta (o devolución, con [isReturn]) con la vista previa de
-/// siempre. [allowPending] deja imprimir una cuenta guardada.
+/// siempre. [allowPending] deja imprimir una cuenta guardada;
+/// [voidCreditNote], la nota de crédito B04 de una venta anulada.
 Future<void> _printSaleDocument(
   BuildContext context,
   WidgetRef ref,
   String docId, {
   bool isReturn = false,
   bool allowPending = false,
+  bool voidCreditNote = false,
 }) async {
   try {
     final salesRepo = ref.read(salesRepositoryProvider);
@@ -1018,6 +1209,7 @@ Future<void> _printSaleDocument(
         : await salesRepo.prepareCompletedSalePrintJob(
             saleId: docId,
             allowPending: allowPending,
+            voidCreditNote: voidCreditNote,
           );
     if (!context.mounted) return;
     if (job == null) {
@@ -1026,7 +1218,10 @@ Future<void> _printSaleDocument(
           content: Text(
             isReturn
                 ? 'No se encontró la devolución.'
-                : 'No se pudo preparar la factura.',
+                : voidCreditNote
+                    ? 'Esta venta anulada no tiene nota de crédito B04 para '
+                        'imprimir.'
+                    : 'No se pudo preparar la factura.',
           ),
         ),
       );

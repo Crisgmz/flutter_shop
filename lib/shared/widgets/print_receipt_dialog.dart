@@ -142,7 +142,10 @@ class _ReceiptPreviewDialogBodyState extends State<ReceiptPreviewDialogBody> {
         PrintDocumentType.purchaseOrder => 'Orden de compra',
         PrintDocumentType.paymentReceipt => 'Recibo de abono',
         PrintDocumentType.expenseVoucher => 'Comprobante de gasto',
-        PrintDocumentType.creditNote => 'Devolución',
+        PrintDocumentType.creditNote =>
+          widget.printData.document.refundMethod == 'void'
+              ? 'Nota de crédito'
+              : 'Devolución',
         _ => 'Recibo de venta',
       };
 

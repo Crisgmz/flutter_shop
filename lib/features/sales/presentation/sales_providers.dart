@@ -31,6 +31,7 @@ class SaleDraft {
     this.heldSaleId,
     this.returnOriginalSaleId,
     this.returnOriginalSaleNumber,
+    this.returnOriginalNcf,
     this.sellerId,
   });
 
@@ -48,6 +49,9 @@ class SaleDraft {
   /// no ajusta el saldo del cliente a crédito).
   final String? returnOriginalSaleId;
   final String? returnOriginalSaleNumber;
+
+  /// NCF de esa venta: el POS muestra si la devolución lleva B04.
+  final String? returnOriginalNcf;
 
   /// Id de la cuenta GUARDADA (venta `pending`) que se reabrió en el POS. Se
   /// setea desde el historial al "Reabrir" y viaja con el draft (sobrevive
@@ -113,6 +117,7 @@ String _encodeSaleDraft(SaleDraft d) => jsonEncode({
       'heldSaleId': d.heldSaleId,
       'returnOriginalSaleId': d.returnOriginalSaleId,
       'returnOriginalSaleNumber': d.returnOriginalSaleNumber,
+      'returnOriginalNcf': d.returnOriginalNcf,
       'sellerId': d.sellerId,
       'items': [
         for (final it in d.items)
@@ -159,6 +164,7 @@ SaleDraft? _decodeSaleDraft(String? raw) {
       heldSaleId: map['heldSaleId']?.toString(),
       returnOriginalSaleId: map['returnOriginalSaleId']?.toString(),
       returnOriginalSaleNumber: map['returnOriginalSaleNumber']?.toString(),
+      returnOriginalNcf: map['returnOriginalNcf']?.toString(),
       sellerId: map['sellerId']?.toString(),
     );
   } catch (_) {
@@ -240,6 +246,12 @@ final salesClientsProvider = FutureProvider<List<SalesClient>>((ref) async {
 final clientCreditBalanceProvider =
     FutureProvider.autoDispose.family<double, String>((ref, clientId) {
   return ref.watch(salesRepositoryProvider).fetchClientCreditBalance(clientId);
+});
+
+/// ¿La sucursal tiene B04 disponible? Lo muestra el POS en modo devolución.
+/// autoDispose: se vuelve a mirar cada vez que se entra al modo.
+final b04SequenceAvailableProvider = FutureProvider.autoDispose<bool>((ref) {
+  return ref.watch(salesRepositoryProvider).b04SequenceAvailable();
 });
 
 /// Si la base ya soporta saldo a favor (migración 98).
