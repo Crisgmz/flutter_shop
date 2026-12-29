@@ -1064,7 +1064,7 @@ class _ClientSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     return clientsAsync.when(
       loading: () => const LinearProgressIndicator(),
-      error: (e, _) => Text('Error al cargar clientes: $e'),
+      error: (e, _) => Text(loadErrorMessage('Error al cargar clientes', e)),
       data: (clients) => DropdownButtonFormField<String?>(
         initialValue: clientId,
         isExpanded: true,

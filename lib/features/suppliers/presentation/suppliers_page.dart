@@ -319,7 +319,7 @@ class _SuppliersPageState extends ConsumerState<SuppliersPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar proveedores: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar proveedores', e))),
       );
       return;
     }
@@ -362,7 +362,7 @@ class _SuppliersPageState extends ConsumerState<SuppliersPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar proveedores: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar proveedores', e))),
       );
       return;
     }

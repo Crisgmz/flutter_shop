@@ -1278,7 +1278,7 @@ class _AllCashiersPanel extends ConsumerWidget {
         ),
         error: (e, _) => Padding(
           padding: const EdgeInsets.all(AppTokens.s16),
-          child: Text('No se pudieron cargar las cajas: $e'),
+          child: Text(loadErrorMessage('No se pudieron cargar las cajas', e)),
         ),
         data: (overviews) {
           if (overviews.isEmpty) {

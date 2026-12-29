@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/paged_rows.dart';
 import '../../../core/supabase/select_in.dart';
 import '../../../shared/io/storage_image_loader.dart';
 import '../../printing/data/account_statement.dart';
@@ -197,33 +198,44 @@ class CobrosRepository {
         .toList(growable: false);
   }
 
-  Future<List<ReceivedPayment>> fetchReceivedPayments() async {
+  /// Página [pageIndex] de los pagos recibidos, del más nuevo al más viejo.
+  /// Antes solo se veían los últimos 30.
+  Future<PagedRows<ReceivedPayment>> fetchReceivedPayments({
+    int pageIndex = 0,
+    int pageSize = kTablePageSize,
+  }) async {
     final branchId = await _currentBranchId();
-    if (branchId == null) return const [];
+    if (branchId == null) return const PagedRows([], hasMore: false);
 
-    final rows = await _client
-        .from('payments')
-        .select(
-          'id, sale_id, client_id, amount, payment_method, paid_at, reference',
-        )
-        .eq('branch_id', branchId)
-        .order('paid_at', ascending: false)
-        .limit(30);
+    final page = await fetchPagedRows(
+      _client
+          .from('payments')
+          .select(
+            'id, sale_id, client_id, amount, payment_method, paid_at, reference',
+          )
+          .eq('branch_id', branchId)
+          .order('paid_at', ascending: false)
+          // Desempate fijo: con la misma hora, el orden no cambia entre
+          // páginas y ningún pago se repite ni se salta.
+          .order('id', ascending: false),
+      pageIndex: pageIndex,
+      pageSize: pageSize,
+    );
 
-    final payments = rows
-        .map((item) => Map<String, dynamic>.from(item as Map))
-        .toList(growable: false);
-    // Las ventas y los clientes de estos 30 pagos, por id. Antes se bajaban
+    // Las ventas y los clientes de estos pagos, por id. Antes se bajaban
     // todos los clientes y las últimas 200 ventas, y un abono a una factura
     // más vieja salía sin número.
     final names = await Future.wait([
-      _clientNames(payments.map((row) => row['client_id']?.toString() ?? '')),
-      _saleNumbers(payments.map((row) => row['sale_id']?.toString() ?? '')),
+      _clientNames(page.rows.map((row) => row['client_id']?.toString() ?? '')),
+      _saleNumbers(page.rows.map((row) => row['sale_id']?.toString() ?? '')),
     ]);
 
-    return payments
-        .map((item) => ReceivedPayment.fromMap(item, names[0], names[1]))
-        .toList(growable: false);
+    return PagedRows(
+      page.rows
+          .map((item) => ReceivedPayment.fromMap(item, names[0], names[1]))
+          .toList(growable: false),
+      hasMore: page.hasMore,
+    );
   }
 
   /// [cashSessionId]: la caja activa del POS, si hay una.

@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/paged_rows.dart';
+import '../../../core/supabase/select_in.dart';
 import '../../printing/data/account_statement.dart';
 import '../../cash_register/data/open_cash_session.dart';
 
@@ -167,8 +169,6 @@ class PayablesRepository {
     final branchId = await _currentBranchId();
     if (branchId == null) return const [];
 
-    final suppliersById = await _loadSuppliersById(branchId);
-
     final rows = await _client
         .from('purchases')
         .select(
@@ -181,41 +181,61 @@ class PayablesRepository {
         .order('due_date', ascending: true, nullsFirst: false)
         .order('purchase_date', ascending: false);
 
-    return rows
-        .map(
-          (item) => PayablePurchase.fromMap(
-            Map<String, dynamic>.from(item as Map),
-            suppliersById,
-          ),
-        )
+    final purchases = rows
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList(growable: false);
+    // Solo los proveedores a los que se les debe, no todos los de la
+    // sucursal.
+    final suppliersById = await _supplierNames(
+      purchases.map((row) => row['supplier_id']?.toString() ?? ''),
+    );
+
+    return purchases
+        .map((item) => PayablePurchase.fromMap(item, suppliersById))
         .toList(growable: false);
   }
 
-  Future<List<SupplierPaymentRow>> fetchSupplierPayments() async {
+  /// Página [pageIndex] de los pagos a proveedores, del más nuevo al más
+  /// viejo. Antes solo se veían los últimos 30.
+  Future<PagedRows<SupplierPaymentRow>> fetchSupplierPayments({
+    int pageIndex = 0,
+    int pageSize = kTablePageSize,
+  }) async {
     final branchId = await _currentBranchId();
-    if (branchId == null) return const [];
+    if (branchId == null) return const PagedRows([], hasMore: false);
 
-    final suppliersById = await _loadSuppliersById(branchId);
-    final purchasesById = await _loadPurchasesById(branchId);
+    final page = await fetchPagedRows(
+      _client
+          .from('supplier_payments')
+          .select(
+            'id, purchase_id, supplier_id, amount, payment_method, paid_at, reference',
+          )
+          .eq('branch_id', branchId)
+          .order('paid_at', ascending: false)
+          // Desempate fijo para que ningún pago se repita ni se salte.
+          .order('id', ascending: false),
+      pageIndex: pageIndex,
+      pageSize: pageSize,
+    );
 
-    final rows = await _client
-        .from('supplier_payments')
-        .select(
-          'id, purchase_id, supplier_id, amount, payment_method, paid_at, reference',
-        )
-        .eq('branch_id', branchId)
-        .order('paid_at', ascending: false)
-        .limit(30);
+    // Proveedores y compras de estos pagos, por id. Antes se bajaban todos
+    // los proveedores y las últimas 200 compras, y un pago a una compra
+    // más vieja salía sin número.
+    final names = await Future.wait([
+      _supplierNames(
+        page.rows.map((row) => row['supplier_id']?.toString() ?? ''),
+      ),
+      _purchaseNumbers(
+        page.rows.map((row) => row['purchase_id']?.toString() ?? ''),
+      ),
+    ]);
 
-    return rows
-        .map(
-          (item) => SupplierPaymentRow.fromMap(
-            Map<String, dynamic>.from(item as Map),
-            suppliersById,
-            purchasesById,
-          ),
-        )
-        .toList(growable: false);
+    return PagedRows(
+      page.rows
+          .map((item) => SupplierPaymentRow.fromMap(item, names[0], names[1]))
+          .toList(growable: false),
+      hasMore: page.hasMore,
+    );
   }
 
   /// [cashSessionId]: la caja activa del POS, si hay una.
@@ -408,27 +428,27 @@ class PayablesRepository {
     );
   }
 
-  Future<Map<String, String>> _loadSuppliersById(String branchId) async {
-    final rows = await _client
-        .from('suppliers')
-        .select('id, legal_name, trade_name')
-        .eq('branch_id', branchId)
-        .order('legal_name');
-
+  Future<Map<String, String>> _supplierNames(Iterable<String> ids) async {
+    final rows = await selectIn(
+      _client,
+      table: 'suppliers',
+      columns: 'id, legal_name, trade_name',
+      column: 'id',
+      values: ids,
+    );
     return {
-      for (final row in rows)
-        (row['id'] ?? '').toString(): _supplierName(row as Map),
+      for (final row in rows) (row['id'] ?? '').toString(): _supplierName(row),
     };
   }
 
-  Future<Map<String, String>> _loadPurchasesById(String branchId) async {
-    final rows = await _client
-        .from('purchases')
-        .select('id, purchase_number')
-        .eq('branch_id', branchId)
-        .order('purchase_date', ascending: false)
-        .limit(200);
-
+  Future<Map<String, String>> _purchaseNumbers(Iterable<String> ids) async {
+    final rows = await selectIn(
+      _client,
+      table: 'purchases',
+      columns: 'id, purchase_number',
+      column: 'id',
+      values: ids,
+    );
     return {
       for (final row in rows)
         (row['id'] ?? '').toString():

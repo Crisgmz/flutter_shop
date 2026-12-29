@@ -9,6 +9,7 @@ import '../../cash_register/presentation/cash_register_providers.dart';
 import '../data/quotations_models.dart';
 import 'convert_payment_dialog.dart';
 import 'quotations_providers.dart';
+import '../../../shared/widgets/empty_state.dart';
 
 class QuotationCreatePage extends ConsumerStatefulWidget {
   const QuotationCreatePage({super.key, this.quoteId});
@@ -171,7 +172,7 @@ class _QuotationCreatePageState extends ConsumerState<QuotationCreatePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo cargar la cotización: $error')),
+        SnackBar(content: Text(loadErrorMessage('No se pudo cargar la cotización', error))),
       );
       context.pop();
     } finally {
@@ -635,7 +636,7 @@ class _QuotationCreatePageState extends ConsumerState<QuotationCreatePage> {
       },
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) =>
-          Center(child: Text('Error cargando productos: $error')),
+          Center(child: Text(loadErrorMessage('Error cargando productos', error))),
     );
   }
 
@@ -669,7 +670,7 @@ class _QuotationCreatePageState extends ConsumerState<QuotationCreatePage> {
                     },
                   ),
                   loading: () => const LinearProgressIndicator(),
-                  error: (error, _) => Text('Error cargando clientes: $error'),
+                  error: (error, _) => Text(loadErrorMessage('Error cargando clientes', error)),
                 ),
                 const SizedBox(height: AppTokens.s12),
                 DropdownButtonFormField<QuoteStatus>(

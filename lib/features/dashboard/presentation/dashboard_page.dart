@@ -572,7 +572,7 @@ class _SalesChartCard extends ConsumerWidget {
               error: (error, _) => SizedBox(
                 height: 280,
                 child: Center(
-                  child: Text('No se pudo cargar el gráfico: $error'),
+                  child: Text(loadErrorMessage('No se pudo cargar el gráfico', error)),
                 ),
               ),
               data: (points) => _BarChart(points: points, range: range),

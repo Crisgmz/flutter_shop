@@ -13,6 +13,7 @@ import '../../../shared/responsive/responsive_layout.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
+import '../../../shared/widgets/pagination_bar.dart';
 import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../inventory/data/file_io_helper.dart';
@@ -203,6 +204,10 @@ class _ClientsPageState extends ConsumerState<ClientsPage> {
               // filtered y totalBalance viven en providers memoizados.
               final filtered = ref.watch(clientsFilteredProvider);
               final totalBalance = ref.watch(clientsFilteredBalanceProvider);
+              final page = ClientPage.of(
+                filtered,
+                ref.watch(clientsPageIndexProvider),
+              );
               final creditBalances =
                   ref.watch(clientCreditBalancesProvider).valueOrNull ??
                       const <String, double>{};
@@ -296,35 +301,35 @@ class _ClientsPageState extends ConsumerState<ClientsPage> {
                             onSelectAll: (v) =>
                                 _toggleSelectAll(filtered, v ?? false),
                           ),
-                          SizedBox(
-                            // Altura del viewport para que ListView.builder
-                            // virtualice: sólo renderiza los items visibles.
-                            height: (MediaQuery.of(context).size.height * 0.6)
-                                .clamp(360.0, double.infinity),
-                            child: ListView.builder(
-                              itemCount: filtered.length,
-                              itemExtent: 56,
-                              itemBuilder: (context, index) {
-                                final client = filtered[index];
-                                return _ClientRow(
-                                  key: ValueKey(client.id),
-                                  client: client,
-                                  creditBalance:
-                                      creditBalances[client.id] ?? 0,
-                                  documentDisplay: _documentDisplay(client),
-                                  entityLabel: _entityTypeLabel(
-                                    client.entityType,
-                                  ),
-                                  showCheckbox: canSelect,
-                                  selected: _selectedIds.contains(client.id),
-                                  onSelectedChanged: (v) =>
-                                      _toggleSelected(client.id, v ?? false),
-                                  onEdit: () => _onEditClient(client),
-                                  onHistory: () =>
-                                      _onShowPaymentHistory(client),
-                                  onToggle: () => _onToggleActive(client),
-                                );
-                              },
+                          for (final client in page.rows)
+                            SizedBox(
+                              height: 56,
+                              child: _ClientRow(
+                                key: ValueKey(client.id),
+                                client: client,
+                                creditBalance: creditBalances[client.id] ?? 0,
+                                documentDisplay: _documentDisplay(client),
+                                entityLabel: _entityTypeLabel(
+                                  client.entityType,
+                                ),
+                                showCheckbox: canSelect,
+                                selected: _selectedIds.contains(client.id),
+                                onSelectedChanged: (v) =>
+                                    _toggleSelected(client.id, v ?? false),
+                                onEdit: () => _onEditClient(client),
+                                onHistory: () => _onShowPaymentHistory(client),
+                                onToggle: () => _onToggleActive(client),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppTokens.s12,
+                            ),
+                            child: PaginationBar.forPage(
+                              page,
+                              onPageChanged: (index) => ref
+                                  .read(clientsPageIndexProvider.notifier)
+                                  .state = index,
                             ),
                           ),
                         ],
@@ -562,7 +567,7 @@ class _ClientsPageState extends ConsumerState<ClientsPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar clientes: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar clientes', e))),
       );
       return;
     }
@@ -852,7 +857,7 @@ class _ClientsPageState extends ConsumerState<ClientsPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar clientes: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar clientes', e))),
       );
       return;
     }
@@ -984,7 +989,7 @@ class _ImportClientsDialogState extends ConsumerState<_ImportClientsDialog> {
       try {
         existing = await ref.read(clientsListProvider.future);
       } catch (e) {
-        _snack('No se pudieron cargar clientes: $e');
+        _snack(loadErrorMessage('No se pudieron cargar clientes', e));
         return;
       }
 

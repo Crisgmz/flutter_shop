@@ -42,6 +42,7 @@ import 'sale_invoice_details_fields.dart';
 import 'sales_history_providers.dart';
 import 'sales_providers.dart';
 import 'seller_picker.dart';
+import '../../../shared/widgets/empty_state.dart';
 
 class SalesPage extends ConsumerStatefulWidget {
   const SalesPage({super.key});
@@ -1534,7 +1535,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar las categorías: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar las categorías', e))),
       );
       return;
     }
@@ -2213,7 +2214,7 @@ class _SalesPageState extends ConsumerState<SalesPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error al cargar la venta: $e')));
+        ).showSnackBar(SnackBar(content: Text(loadErrorMessage('Error al cargar la venta', e))));
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

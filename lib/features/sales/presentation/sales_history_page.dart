@@ -1499,7 +1499,7 @@ class _MetadataEditDialogState
             const SizedBox(height: 4),
             clientsAsync.when(
               loading: () => const LinearProgressIndicator(),
-              error: (e, _) => Text('Error al cargar: $e'),
+              error: (e, _) => Text(loadErrorMessage('Error al cargar', e)),
               data: (clients) => DropdownButtonFormField<String?>(
                 initialValue: _clientId,
                 isExpanded: true,

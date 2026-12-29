@@ -27,6 +27,14 @@ final clientCreditBalancesProvider =
   return ref.watch(clientsRepositoryProvider).fetchCreditBalances();
 });
 
+/// Página de la lista de clientes. Vuelve a la primera al cambiar la
+/// búsqueda o "Mostrar inactivos" (el provider se rehace).
+final clientsPageIndexProvider = StateProvider<int>((ref) {
+  ref.watch(clientsSearchProvider);
+  ref.watch(clientsShowInactiveProvider);
+  return 0;
+});
+
 /// Clientes filtrados por búsqueda + showInactive, memoizado. Antes el
 /// filter corría en cada `build()` y por cada keystroke.
 final clientsFilteredProvider = Provider<List<ClientEntity>>((ref) {

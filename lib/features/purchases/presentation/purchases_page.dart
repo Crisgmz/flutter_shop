@@ -242,7 +242,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudieron cargar las categorías: $error')),
+          SnackBar(content: Text(loadErrorMessage('No se pudieron cargar las categorías', error))),
         );
       }
       return null;
@@ -397,7 +397,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo cargar la compra: $error')),
+          SnackBar(content: Text(loadErrorMessage('No se pudo cargar la compra', error))),
         );
       }
       return null;
@@ -454,7 +454,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar compras: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar compras', e))),
       );
       return;
     }
@@ -497,7 +497,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar compras: $e')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar compras', e))),
       );
       return;
     }
@@ -2012,7 +2012,7 @@ Future<void> showPurchaseDetailDialog(
   } catch (error) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('No se pudo cargar la compra: $error')),
+      SnackBar(content: Text(loadErrorMessage('No se pudo cargar la compra', error))),
     );
     return;
   }

@@ -9,6 +9,7 @@ import '../../../shared/responsive/responsive_layout.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
+import '../../../shared/widgets/pagination_bar.dart';
 import '../../../shared/widgets/role_gate.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../purchases/presentation/purchases_page.dart'
@@ -177,13 +178,23 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
               final totalPriceVal = kpis.totalPrice;
               final totalStockVal = kpis.totalStock;
 
-              // Altura del viewport interno para que ListView.builder
-              // VIRTUALICE: solo renderiza los items visibles en pantalla
-              // + un pequeño buffer. Sin esta altura definida, el listView
-              // se mediría entero y volveríamos al problema de renderizar
-              // los 5000 productos a la vez.
-              final viewportHeight =
-                  MediaQuery.of(context).size.height * 0.6;
+              // De 25 en 25: con miles de productos el navegador no dibuja
+              // la lista entera. Búsqueda, KPIs y selección usan todos.
+              final page = ClientPage.of(
+                filtered,
+                ref.watch(inventoryPageIndexProvider),
+              );
+              final pager = Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTokens.s12,
+                ),
+                child: PaginationBar.forPage(
+                  page,
+                  onPageChanged: (index) => ref
+                      .read(inventoryPageIndexProvider.notifier)
+                      .state = index,
+                ),
+              );
 
               final Widget mainContent;
               if (filtered.isEmpty) {
@@ -192,22 +203,20 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                   message: 'No se encontraron productos con los filtros aplicados.',
                 );
               } else if (isMobile) {
-                mainContent = SizedBox(
-                  height: viewportHeight,
-                  child: ListView.separated(
-                    itemCount: filtered.length,
-                    // itemExtent permite saltar a cualquier índice sin
-                    // medir los anteriores → scroll instantáneo en listas
-                    // grandes.
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(height: AppTokens.s12),
-                    itemBuilder: (context, index) => _InventoryProductCard(
-                      key: ValueKey(filtered[index].id),
-                      product: filtered[index],
-                      onEdit: () => _onEditProduct(filtered[index]),
-                      onToggle: () => _onToggleActive(filtered[index]),
-                    ),
-                  ),
+                mainContent = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final product in page.rows) ...[
+                      _InventoryProductCard(
+                        key: ValueKey(product.id),
+                        product: product,
+                        onEdit: () => _onEditProduct(product),
+                        onToggle: () => _onToggleActive(product),
+                      ),
+                      const SizedBox(height: AppTokens.s12),
+                    ],
+                    pager,
+                  ],
                 );
               } else {
                 final access = ref.watch(roleAccessProvider);
@@ -270,30 +279,25 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                         onSelectAll: (v) =>
                             _toggleSelectAll(filtered, v ?? false),
                       ),
-                      SizedBox(
-                        height: viewportHeight,
-                        child: ListView.builder(
-                          itemCount: filtered.length,
-                          itemExtent: 56,
-                          itemBuilder: (context, index) {
-                            final product = filtered[index];
-                            return _ProductRow(
-                              key: ValueKey(product.id),
-                              product: product,
-                              canEdit: access.canEditPrices,
-                              canDelete: access.canManageInventoryAdjustments,
-                              showCheckbox: canSelect,
-                              selected: _selectedIds.contains(product.id),
-                              onSelectedChanged: (v) =>
-                                  _toggleSelected(product.id, v ?? false),
-                              onEdit: () => _onEditProduct(product),
-                              onHistory: () => _onShowHistory(product),
-                              onAdjust: () => _onAdjustStock(product),
-                              onDelete: () => _onDelete(product),
-                            );
-                          },
+                      for (final product in page.rows)
+                        SizedBox(
+                          height: 56,
+                          child: _ProductRow(
+                            key: ValueKey(product.id),
+                            product: product,
+                            canEdit: access.canEditPrices,
+                            canDelete: access.canManageInventoryAdjustments,
+                            showCheckbox: canSelect,
+                            selected: _selectedIds.contains(product.id),
+                            onSelectedChanged: (v) =>
+                                _toggleSelected(product.id, v ?? false),
+                            onEdit: () => _onEditProduct(product),
+                            onHistory: () => _onShowHistory(product),
+                            onAdjust: () => _onAdjustStock(product),
+                            onDelete: () => _onDelete(product),
+                          ),
                         ),
-                      ),
+                      pager,
                     ],
                   ),
                 );
@@ -688,7 +692,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     } catch (error) {
       if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar categorías: $error')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar categorías', error))),
       );
       return null;
     }
@@ -766,7 +770,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar productos: $error')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar productos', error))),
       );
       return;
     }
@@ -821,7 +825,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudieron cargar productos: $error')),
+        SnackBar(content: Text(loadErrorMessage('No se pudieron cargar productos', error))),
       );
       return;
     }
@@ -1666,7 +1670,7 @@ class _ImportInventoryDialogState
     try {
       return await ref.read(inventoryCategoriesProvider.future);
     } catch (error) {
-      _snack('No se pudieron cargar categorías: $error');
+      _snack(loadErrorMessage('No se pudieron cargar categorías', error));
       return null;
     }
   }

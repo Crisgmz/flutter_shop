@@ -10,6 +10,7 @@ import '../../../shared/widgets/account_statement_dialog.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
+import '../../../shared/widgets/pagination_bar.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../printing/data/account_statement.dart';
 import '../../printing/data/account_statement_pdf_builder.dart';
@@ -96,6 +97,10 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
               final summary = ref.watch(payablesCategorySummaryProvider);
               final filtered = ref.watch(payablesFilteredProvider);
               final totalDue = ref.watch(payablesFilteredTotalDueProvider);
+              final page = ClientPage.of(
+                filtered,
+                ref.watch(payablesPageIndexProvider),
+              );
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,25 +144,29 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
                           )
                         else ...[
                           const _PayableRowHeader(),
-                          SizedBox(
-                            height: (MediaQuery.of(context).size.height * 0.55)
-                                .clamp(360.0, double.infinity),
-                            child: ListView.builder(
-                              itemCount: filtered.length,
-                              itemExtent: 56,
-                              itemBuilder: (context, index) {
-                                final item = filtered[index];
-                                return _PayableRow(
-                                  key: ValueKey(item.id),
-                                  purchase: item,
-                                  warnDays: warnDays,
-                                  onView: () => _onViewDetail(item),
-                                  onPay: () => _onRegisterPayment(item),
-                                  onStatement: item.supplierId == null
-                                      ? null
-                                      : () => _onStatement(item),
-                                );
-                              },
+                          for (final item in page.rows)
+                            SizedBox(
+                              height: 56,
+                              child: _PayableRow(
+                                key: ValueKey(item.id),
+                                purchase: item,
+                                warnDays: warnDays,
+                                onView: () => _onViewDetail(item),
+                                onPay: () => _onRegisterPayment(item),
+                                onStatement: item.supplierId == null
+                                    ? null
+                                    : () => _onStatement(item),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppTokens.s12,
+                            ),
+                            child: PaginationBar.forPage(
+                              page,
+                              onPageChanged: (index) => ref
+                                  .read(payablesPageIndexProvider.notifier)
+                                  .state = index,
                             ),
                           ),
                         ],
@@ -175,11 +184,16 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
           ),
           const SizedBox(height: AppTokens.s24),
           paymentsAsync.when(
-            data: (payments) {
+            // Al cambiar de página se queda la anterior hasta que llega la
+            // nueva: la tabla no desaparece ni salta.
+            skipLoadingOnReload: true,
+            data: (paged) {
+              final payments = paged.rows;
+              final pageIndex = ref.watch(supplierPaymentsPageIndexProvider);
               return DataTableShell(
                 scrollable: false,
-                title: 'Pagos a proveedores recientes',
-                child: payments.isEmpty
+                title: 'Pagos a proveedores',
+                child: payments.isEmpty && pageIndex == 0
                     ? const Padding(
                         padding: EdgeInsets.all(AppTokens.s20),
                         child: Text(
@@ -187,7 +201,10 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
                           style: TextStyle(color: AppTokens.mutedForeground),
                         ),
                       )
-                    : FlexTable(
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                      FlexTable(
                         columns: const [
                           FlexTableColumn(label: 'Fecha'),
                           FlexTableColumn(label: 'Compra', flex: 2),
@@ -210,6 +227,22 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
                                   Text(payment.reference ?? '-'),
                                 ])
                             .toList(growable: false),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.s12,
+                        ),
+                        child: PaginationBar(
+                          pageIndex: pageIndex,
+                          pageSize: kTablePageSize,
+                          rowsInPage: payments.length,
+                          hasMore: paged.hasMore,
+                          onPageChanged: (index) => ref
+                              .read(supplierPaymentsPageIndexProvider.notifier)
+                              .state = index,
+                        ),
+                      ),
+                        ],
                       ),
               );
             },

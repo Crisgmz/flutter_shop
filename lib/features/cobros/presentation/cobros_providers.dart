@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/supabase/paged_rows.dart';
 import '../../../core/supabase/transient_retry.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../auth/presentation/auth_providers.dart';
@@ -25,6 +26,18 @@ final cobrosRepositoryProvider = Provider<CobrosRepository>((ref) {
   final client = ref.watch(supabaseClientProvider);
   return CobrosRepository(client);
 });
+
+/// Página de "Cuentas por cobrar". Vuelve a la primera al cambiar la
+/// búsqueda, la pestaña o las fechas (el provider se rehace).
+final cobrosReceivablesPageIndexProvider = StateProvider<int>((ref) {
+  ref.watch(cobrosSearchProvider);
+  ref.watch(cobrosFilterProvider);
+  ref.watch(cobrosDateRangeProvider);
+  return 0;
+});
+
+/// Página de "Saldos por cliente".
+final cobrosBalancesPageIndexProvider = StateProvider<int>((ref) => 0);
 
 final cobrosReceivablesProvider = FutureProvider<List<ReceivableSale>>((
   ref,
@@ -109,9 +122,15 @@ final cobrosFilteredTotalDueProvider = Provider<double>((ref) {
   return total;
 });
 
-final cobrosPaymentsProvider = FutureProvider<List<ReceivedPayment>>((
-  ref,
-) async {
+/// Página de "Pagos recibidos" (0 = la más nueva).
+final cobrosPaymentsPageIndexProvider = StateProvider<int>((ref) => 0);
+
+final cobrosPaymentsProvider =
+    FutureProvider<PagedRows<ReceivedPayment>>((ref) async {
   final repository = ref.watch(cobrosRepositoryProvider);
-  return loadWithRetry(ref, repository.fetchReceivedPayments);
+  final pageIndex = ref.watch(cobrosPaymentsPageIndexProvider);
+  return loadWithRetry(
+    ref,
+    () => repository.fetchReceivedPayments(pageIndex: pageIndex),
+  );
 });

@@ -7,6 +7,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../shared/formatters/formatters.dart';
 import '../data/sales_history_repository.dart';
 import 'sales_history_providers.dart';
+import '../../../shared/widgets/empty_state.dart';
 
 /// Corrige una devolución (migración 126, admin o supervisor): quitar líneas
 /// que el cliente no devolvió, bajar cantidades, corregir precios, cambiar
@@ -63,7 +64,7 @@ class _ReturnEditDialogState extends ConsumerState<ReturnEditDialog> {
         _method = detail.paymentMethod ?? 'cash';
       });
     } catch (e) {
-      if (mounted) setState(() => _loadError = 'No se pudo cargar: $e');
+      if (mounted) setState(() => _loadError = loadErrorMessage('No se pudo cargar', e));
     }
   }
 

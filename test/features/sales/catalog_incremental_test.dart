@@ -175,7 +175,7 @@ void main() {
     final receivables = await repo.fetchReceivables();
     expect(receivables.single.clientName, 'Juan Pérez');
 
-    final payments = await repo.fetchReceivedPayments();
+    final payments = (await repo.fetchReceivedPayments()).rows;
     expect(payments.single.saleNumber, 'FA-000009');
     expect(payments.single.clientName, 'Juan Pérez');
 

@@ -11,6 +11,7 @@ import '../../cash_register/data/cash_register_repository.dart';
 import '../../cash_register/presentation/cash_register_form_dialog.dart';
 import '../../cash_register/presentation/cash_register_providers.dart';
 import 'sales_page.dart';
+import '../../../shared/widgets/empty_state.dart';
 
 /// Punto de entrada del módulo de Ventas.
 ///
@@ -186,7 +187,7 @@ class _SalesCashRegisterPickerState
           padding: const EdgeInsets.symmetric(vertical: 48),
           child: Center(
             child: Text(
-              'No se pudieron cargar las cajas: $error',
+              loadErrorMessage('No se pudieron cargar las cajas', error),
               style: const TextStyle(color: Color(0xFFEF4444)),
             ),
           ),

@@ -279,6 +279,14 @@ void invalidateBranchScopedData(dynamic ref) {
   invalidate(payablesListProvider);
   invalidate(supplierPaymentsProvider);
   invalidate(clientsListProvider);
+  // Las tablas paginadas vuelven a la primera página en la otra sucursal.
+  invalidate(cobrosReceivablesPageIndexProvider);
+  invalidate(cobrosPaymentsPageIndexProvider);
+  invalidate(cobrosBalancesPageIndexProvider);
+  invalidate(payablesPageIndexProvider);
+  invalidate(supplierPaymentsPageIndexProvider);
+  invalidate(clientsPageIndexProvider);
+  invalidate(inventoryPageIndexProvider);
   invalidate(suppliersListProvider);
   invalidate(purchasesListProvider);
   invalidate(purchaseSuppliersProvider);

@@ -11,6 +11,7 @@ import '../../../shared/widgets/account_statement_dialog.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/module_page.dart';
+import '../../../shared/widgets/pagination_bar.dart';
 import '../../../shared/widgets/print_receipt_dialog.dart';
 import '../../../shared/widgets/ui_custom.dart';
 import '../../clients/presentation/clients_providers.dart';
@@ -105,6 +106,10 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
               final summary = ref.watch(cobrosCategorySummaryProvider);
               final filtered = ref.watch(cobrosFilteredProvider);
               final totalDue = ref.watch(cobrosFilteredTotalDueProvider);
+              final page = ClientPage.of(
+                filtered,
+                ref.watch(cobrosReceivablesPageIndexProvider),
+              );
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -148,33 +153,37 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
                           )
                         else ...[
                           const _ReceivableRowHeader(),
-                          SizedBox(
-                            height: (MediaQuery.of(context).size.height *
-                                    0.55)
-                                .clamp(360.0, double.infinity),
-                            child: ListView.builder(
-                              itemCount: filtered.length,
-                              itemExtent: 56,
-                              itemBuilder: (context, index) {
-                                final item = filtered[index];
-                                return _ReceivableRow(
-                                  key: ValueKey(item.id),
-                                  sale: item,
-                                  warnDays: warnDays,
-                                  onView: () => _onViewInvoice(item),
-                                  onExtend: () => _onExtendDueDate(item),
-                                  onReprint: () => _onReprintInvoice(item),
-                                  onPay: () => _onRegisterPayment(item),
-                                  onStatement: item.clientId == null
-                                      ? null
-                                      : () => showClientStatement(
-                                            context,
-                                            ref,
-                                            clientId: item.clientId!,
-                                            clientName: item.clientName,
-                                          ),
-                                );
-                              },
+                          for (final item in page.rows)
+                            SizedBox(
+                              height: 56,
+                              child: _ReceivableRow(
+                                key: ValueKey(item.id),
+                                sale: item,
+                                warnDays: warnDays,
+                                onView: () => _onViewInvoice(item),
+                                onExtend: () => _onExtendDueDate(item),
+                                onReprint: () => _onReprintInvoice(item),
+                                onPay: () => _onRegisterPayment(item),
+                                onStatement: item.clientId == null
+                                    ? null
+                                    : () => showClientStatement(
+                                          context,
+                                          ref,
+                                          clientId: item.clientId!,
+                                          clientName: item.clientName,
+                                        ),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppTokens.s12,
+                            ),
+                            child: PaginationBar.forPage(
+                              page,
+                              onPageChanged: (index) => ref
+                                  .read(cobrosReceivablesPageIndexProvider
+                                      .notifier)
+                                  .state = index,
                             ),
                           ),
                         ],
@@ -194,11 +203,16 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
           const _CustomerBalancesPanel(),
           const SizedBox(height: AppTokens.s24),
           paymentsAsync.when(
-            data: (payments) {
+            // Al cambiar de página se queda la anterior hasta que llega la
+            // nueva: la tabla no desaparece ni salta.
+            skipLoadingOnReload: true,
+            data: (paged) {
+              final payments = paged.rows;
+              final pageIndex = ref.watch(cobrosPaymentsPageIndexProvider);
               return DataTableShell(
                 scrollable: false,
-                title: 'Pagos recibidos recientes',
-                child: payments.isEmpty
+                title: 'Pagos recibidos',
+                child: payments.isEmpty && pageIndex == 0
                     ? const Padding(
                         padding: EdgeInsets.all(AppTokens.s20),
                         child: Text(
@@ -206,7 +220,10 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
                           style: TextStyle(color: AppTokens.mutedForeground),
                         ),
                       )
-                    : FlexTable(
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                      FlexTable(
                         columns: const [
                           FlexTableColumn(label: 'Fecha'),
                           FlexTableColumn(label: 'Venta', flex: 2),
@@ -236,6 +253,22 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
                                   ),
                                 ])
                             .toList(growable: false),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.s12,
+                        ),
+                        child: PaginationBar(
+                          pageIndex: pageIndex,
+                          pageSize: kTablePageSize,
+                          rowsInPage: payments.length,
+                          hasMore: paged.hasMore,
+                          onPageChanged: (index) => ref
+                              .read(cobrosPaymentsPageIndexProvider.notifier)
+                              .state = index,
+                        ),
+                      ),
+                        ],
                       ),
               );
             },
@@ -1263,6 +1296,10 @@ class _CustomerBalancesPanel extends ConsumerWidget {
 
           final totalDue =
               items.fold<double>(0, (sum, i) => sum + i.balanceDue);
+          final page = ClientPage.of(
+            items,
+            ref.watch(cobrosBalancesPageIndexProvider),
+          );
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1289,7 +1326,7 @@ class _CustomerBalancesPanel extends ConsumerWidget {
                   FlexTableColumn(label: 'Última venta'),
                   FlexTableColumn(label: 'Estado de cuenta'),
                 ],
-                rows: items
+                rows: page.rows
                     .map((item) => [
                           Column(
                             mainAxisSize: MainAxisSize.min,
@@ -1348,6 +1385,15 @@ class _CustomerBalancesPanel extends ConsumerWidget {
                         ])
                     .toList(growable: false),
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppTokens.s12),
+                child: PaginationBar.forPage(
+                  page,
+                  onPageChanged: (index) => ref
+                      .read(cobrosBalancesPageIndexProvider.notifier)
+                      .state = index,
+                ),
+              ),
             ],
           );
         },
@@ -1358,7 +1404,7 @@ class _CustomerBalancesPanel extends ConsumerWidget {
         error: (error, _) => Padding(
           padding: const EdgeInsets.all(AppTokens.s20),
           child: Text(
-            'No se pudieron cargar saldos: $error',
+            loadErrorMessage('No se pudieron cargar saldos', error),
             style: const TextStyle(color: AppTokens.destructive),
           ),
         ),
@@ -1367,7 +1413,7 @@ class _CustomerBalancesPanel extends ConsumerWidget {
   }
 }
 
-/// Botones de acción por fila en "Pagos recibidos recientes":
+/// Botones de acción por fila en "Pagos recibidos":
 /// imprimir recibo de abono, editar y anular el pago.
 class _PaymentRowActions extends StatelessWidget {
   const _PaymentRowActions({

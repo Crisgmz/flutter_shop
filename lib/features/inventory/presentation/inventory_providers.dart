@@ -36,6 +36,15 @@ final inventoryProductsProvider =
   return loadWithRetry(ref, repository.fetchProducts);
 });
 
+/// Página de la lista de productos. Vuelve a la primera al cambiar la
+/// búsqueda, la categoría o "Stock bajo" (el provider se rehace).
+final inventoryPageIndexProvider = StateProvider<int>((ref) {
+  ref.watch(inventorySearchProvider);
+  ref.watch(inventorySelectedCategoryProvider);
+  ref.watch(inventoryLowStockOnlyProvider);
+  return 0;
+});
+
 /// Productos filtrados por búsqueda + categoría + low-stock. Memoizado
 /// — antes el filter + fold corrían en cada `build()`.
 final inventoryFilteredProductsProvider =

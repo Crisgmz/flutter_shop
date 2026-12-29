@@ -367,7 +367,7 @@ class _LoadError extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('No se pudieron cargar los comprobantes: $error'),
+            Text(loadErrorMessage('No se pudieron cargar los comprobantes', error)),
             const SizedBox(height: AppTokens.s12),
             FilledButton.icon(
               onPressed: onRetry,

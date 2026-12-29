@@ -402,7 +402,7 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
               ),
               error: (error, _) => Padding(
                 padding: const EdgeInsets.all(AppTokens.s20),
-                child: Text('No se pudieron cargar usuarios: $error'),
+                child: Text(loadErrorMessage('No se pudieron cargar usuarios', error)),
               ),
             ),
         ],

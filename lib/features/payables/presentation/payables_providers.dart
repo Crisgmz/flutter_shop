@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/supabase/paged_rows.dart';
+import '../../../core/supabase/transient_retry.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../settings/presentation/app_settings_providers.dart';
@@ -24,7 +26,16 @@ final payablesRepositoryProvider = Provider<PayablesRepository>((ref) {
 
 final payablesListProvider = FutureProvider<List<PayablePurchase>>((ref) async {
   final repository = ref.watch(payablesRepositoryProvider);
-  return repository.fetchPayables();
+  return loadWithRetry(ref, repository.fetchPayables);
+});
+
+/// Página de "Cuentas por pagar". Vuelve a la primera al cambiar la
+/// búsqueda, la pestaña o las fechas (el provider se rehace).
+final payablesPageIndexProvider = StateProvider<int>((ref) {
+  ref.watch(payablesSearchProvider);
+  ref.watch(payablesFilterProvider);
+  ref.watch(payablesDateRangeProvider);
+  return 0;
 });
 
 class PayablesCategorySummary {
@@ -99,8 +110,15 @@ final payablesFilteredTotalDueProvider = Provider<double>((ref) {
   return total;
 });
 
+/// Página de "Pagos a proveedores" (0 = la más nueva).
+final supplierPaymentsPageIndexProvider = StateProvider<int>((ref) => 0);
+
 final supplierPaymentsProvider =
-    FutureProvider<List<SupplierPaymentRow>>((ref) async {
+    FutureProvider<PagedRows<SupplierPaymentRow>>((ref) async {
   final repository = ref.watch(payablesRepositoryProvider);
-  return repository.fetchSupplierPayments();
+  final pageIndex = ref.watch(supplierPaymentsPageIndexProvider);
+  return loadWithRetry(
+    ref,
+    () => repository.fetchSupplierPayments(pageIndex: pageIndex),
+  );
 });

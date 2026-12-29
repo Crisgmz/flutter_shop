@@ -474,7 +474,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
               ),
               error: (e, _) => Text(
-                'Error cargando perfil: $e',
+                loadErrorMessage('Error cargando perfil', e),
                 style: const TextStyle(color: AppTokens.destructive),
               ),
             ),

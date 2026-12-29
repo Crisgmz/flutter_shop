@@ -2038,7 +2038,7 @@ class _CategoriesEditorState extends ConsumerState<_CategoriesEditor> {
             ),
             error: (e, _) => Padding(
               padding: const EdgeInsets.symmetric(vertical: AppTokens.s8),
-              child: Text('No se pudieron cargar categorías: $e'),
+              child: Text(loadErrorMessage('No se pudieron cargar categorías', e)),
             ),
             data: (categories) {
               if (categories.isEmpty && !_adding) {
@@ -2343,7 +2343,7 @@ class _CashRegistersEditorState extends ConsumerState<_CashRegistersEditor> {
             ),
             error: (e, _) => Padding(
               padding: const EdgeInsets.symmetric(vertical: AppTokens.s8),
-              child: Text('No se pudieron cargar cajas: $e'),
+              child: Text(loadErrorMessage('No se pudieron cargar cajas', e)),
             ),
             data: (cajas) {
               if (cajas.isEmpty && !_adding) {

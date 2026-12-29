@@ -1301,7 +1301,7 @@ class _UserPermissionsPanelState extends ConsumerState<_UserPermissionsPanel> {
                 error: (error, _) => Padding(
                   padding: const EdgeInsets.all(AppTokens.s20),
                   child: Text(
-                    'No se pudieron cargar permisos: $error',
+                    loadErrorMessage('No se pudieron cargar permisos', error),
                     style: const TextStyle(color: AppTokens.destructive),
                   ),
                 ),
