@@ -272,7 +272,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar gastos: $error',
+              message: loadErrorMessage('No se pudieron cargar gastos', error),
               onRetry: () => ref.invalidate(expensesListProvider),
             ),
           ),

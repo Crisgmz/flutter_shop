@@ -927,7 +927,7 @@ class _VentasReport extends ConsumerWidget {
           const Padding(padding: EdgeInsets.all(AppTokens.s32), child:
               Center(child: CircularProgressIndicator())),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar las ventas: $error',
+        message: loadErrorMessage('No se pudieron cargar las ventas', error),
         onRetry: () => ref.invalidate(salesDailyReportProvider),
       ),
       data: (rows) {
@@ -1062,7 +1062,7 @@ class _CajaReport extends ConsumerWidget {
           const Padding(padding: EdgeInsets.all(AppTokens.s32), child:
               Center(child: CircularProgressIndicator())),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar las sesiones de caja: $error',
+        message: loadErrorMessage('No se pudieron cargar las sesiones de caja', error),
         onRetry: () => ref.invalidate(cashSessionsReportProvider),
       ),
       data: (rows) {
@@ -1167,7 +1167,7 @@ class _LiquidacionReport extends ConsumerWidget {
           const Padding(padding: EdgeInsets.all(AppTokens.s32), child:
               Center(child: CircularProgressIndicator())),
       error: (error, _) => ErrorCard(
-        message: 'No se pudo cargar la liquidación: $error',
+        message: loadErrorMessage('No se pudo cargar la liquidación', error),
         onRetry: () => ref.invalidate(operationalCloseoutReportProvider),
       ),
       data: (data) {
@@ -1280,7 +1280,7 @@ class _CobrosReport extends ConsumerWidget {
           const Padding(padding: EdgeInsets.all(AppTokens.s32), child:
               Center(child: CircularProgressIndicator())),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar los cobros: $error',
+        message: loadErrorMessage('No se pudieron cargar los cobros', error),
         onRetry: () => ref.invalidate(paymentsReportProvider),
       ),
       data: (rows) {
@@ -1369,7 +1369,7 @@ class _PagosReport extends ConsumerWidget {
           const Padding(padding: EdgeInsets.all(AppTokens.s32), child:
               Center(child: CircularProgressIndicator())),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar los pagos: $error',
+        message: loadErrorMessage('No se pudieron cargar los pagos', error),
         onRetry: () => ref.invalidate(outgoingPaymentsReportProvider),
       ),
       data: (rows) {
@@ -1520,7 +1520,7 @@ class _SavedSalesReportState extends ConsumerState<_SavedSalesReport> {
               child: Center(child: CircularProgressIndicator()),
             ),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar las ventas guardadas: $error',
+              message: loadErrorMessage('No se pudieron cargar las ventas guardadas', error),
               onRetry: () => ref.invalidate(savedSalesReportProvider),
             ),
             data: (result) => _buildData(context, result, useRange),
@@ -1981,7 +1981,7 @@ class _DetailedSalesReport extends ConsumerWidget {
         child: Center(child: CircularProgressIndicator()),
       ),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar las ventas: $error',
+        message: loadErrorMessage('No se pudieron cargar las ventas', error),
         onRetry: () => ref.invalidate(voidedOnly
             ? voidedSalesReportProvider
             : detailedSalesReportProvider),
@@ -2135,7 +2135,7 @@ class _TimeReport extends ConsumerWidget {
         child: Center(child: CircularProgressIndicator()),
       ),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar las ventas por hora: $error',
+        message: loadErrorMessage('No se pudieron cargar las ventas por hora', error),
         onRetry: () => ref.invalidate(hourlySalesReportProvider),
       ),
       data: (rows) {
@@ -2229,7 +2229,7 @@ class _EmpleadosReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar: $e',
+        message: loadErrorMessage('No se pudo cargar', e),
         onRetry: () => ref.invalidate(employeeProductivityProvider),
       ),
       data: (rows) {
@@ -2333,7 +2333,7 @@ class _ComisionReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar la comisión: $e',
+        message: loadErrorMessage('No se pudo cargar la comisión', e),
         onRetry: () => ref.invalidate(commissionReportProvider),
       ),
       data: (data) {
@@ -2454,7 +2454,7 @@ class _InventarioReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar el inventario: $e',
+        message: loadErrorMessage('No se pudo cargar el inventario', e),
         onRetry: () => ref.invalidate(inventoryStatusReportProvider),
       ),
       data: (rows) {
@@ -2559,7 +2559,7 @@ class _ArticulosReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar los artículos: $e',
+        message: loadErrorMessage('No se pudieron cargar los artículos', e),
         onRetry: () => ref.invalidate(salesByItemReportProvider),
       ),
       data: (rows) {
@@ -2753,7 +2753,7 @@ class _CategoriasReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar las categorías: $e',
+        message: loadErrorMessage('No se pudieron cargar las categorías', e),
         onRetry: () => ref.invalidate(salesByCategoryReportProvider),
       ),
       data: (rows) {
@@ -2892,7 +2892,7 @@ class _PreciosActualSection extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar los precios: $e',
+        message: loadErrorMessage('No se pudieron cargar los precios', e),
         onRetry: () => ref.invalidate(currentPricesReportProvider),
       ),
       data: (rows) {
@@ -2943,7 +2943,7 @@ class _PreciosHistorialSection extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar el historial: $e',
+        message: loadErrorMessage('No se pudo cargar el historial', e),
         onRetry: () => ref.invalidate(priceHistoryReportProvider),
       ),
       data: (rows) {
@@ -3026,7 +3026,7 @@ class _MermasReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar las mermas: $e',
+        message: loadErrorMessage('No se pudieron cargar las mermas', e),
         onRetry: () => ref.invalidate(inventoryMovementsReportProvider),
       ),
       data: (rows) {
@@ -3136,7 +3136,7 @@ class _PlReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo calcular P&L: $e',
+        message: loadErrorMessage('No se pudo calcular P&L', e),
         onRetry: () => ref.invalidate(plReportProvider),
       ),
       data: (data) {
@@ -3222,7 +3222,7 @@ class _CreditoReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar crédito: $e',
+        message: loadErrorMessage('No se pudo cargar crédito', e),
         onRetry: () => ref.invalidate(creditAgingReportProvider),
       ),
       data: (rows) {
@@ -3334,7 +3334,7 @@ class _GastosReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar los gastos: $e',
+        message: loadErrorMessage('No se pudieron cargar los gastos', e),
         onRetry: () => ref.invalidate(expensesReportProvider),
       ),
       data: (rows) {
@@ -3417,7 +3417,7 @@ class _ComprasReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar las compras: $e',
+        message: loadErrorMessage('No se pudieron cargar las compras', e),
         onRetry: () => ref.invalidate(purchasesReportV2Provider),
       ),
       data: (rows) {
@@ -3513,7 +3513,7 @@ class _ProveedoresReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar proveedores: $e',
+        message: loadErrorMessage('No se pudieron cargar proveedores', e),
         onRetry: () => ref.invalidate(suppliersReportProvider),
       ),
       data: (rows) {
@@ -3588,7 +3588,7 @@ class _ClientesReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar los clientes: $e',
+        message: loadErrorMessage('No se pudieron cargar los clientes', e),
         onRetry: () => ref.invalidate(clientsReportProvider),
       ),
       data: (rows) {
@@ -3663,7 +3663,7 @@ class _DescuentosReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudieron cargar los descuentos: $e',
+        message: loadErrorMessage('No se pudieron cargar los descuentos', e),
         onRetry: () => ref.invalidate(discountsReportProvider),
       ),
       data: (rows) {
@@ -4022,7 +4022,7 @@ class _Dgii606Report extends ConsumerWidget {
         async.when(
           loading: () => const _LoadingBox(),
           error: (e, _) => ErrorCard(
-            message: 'No se pudo generar 606: $e',
+            message: loadErrorMessage('No se pudo generar 606', e),
             onRetry: () => ref.invalidate(dgii606Provider),
           ),
           data: (data) {
@@ -4117,7 +4117,7 @@ class _Dgii607Detail extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo generar 607: $e',
+        message: loadErrorMessage('No se pudo generar 607', e),
         onRetry: () => ref.invalidate(dgii607Provider),
       ),
       data: (data) {
@@ -4158,7 +4158,7 @@ class _Dgii607Summary extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo generar el resumen del 607: $e',
+        message: loadErrorMessage('No se pudo generar el resumen del 607', e),
         onRetry: () {
           ref.invalidate(dgii607Provider);
           ref.invalidate(dgii607SalesProvider);
@@ -4205,7 +4205,7 @@ class _DgiiIt1Report extends ConsumerWidget {
         async.when(
           loading: () => const _LoadingBox(),
           error: (e, _) => ErrorCard(
-            message: 'No se pudo generar IT-1: $e',
+            message: loadErrorMessage('No se pudo generar IT-1', e),
             onRetry: () => ref.invalidate(dgiiIt1Provider),
           ),
           data: (data) {
@@ -4343,7 +4343,7 @@ class _CierreZReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar los cierres Z: $e',
+        message: loadErrorMessage('No se pudo cargar los cierres Z', e),
         onRetry: () => ref.invalidate(fiscalZClosuresProvider),
       ),
       data: (rows) {
@@ -4430,7 +4430,7 @@ class _ImpuestosReport extends ConsumerWidget {
     return async.when(
       loading: () => const _LoadingBox(),
       error: (e, _) => ErrorCard(
-        message: 'No se pudo cargar impuestos: $e',
+        message: loadErrorMessage('No se pudo cargar impuestos', e),
         onRetry: () => ref.invalidate(taxBreakdownV2Provider),
       ),
       data: (rows) {

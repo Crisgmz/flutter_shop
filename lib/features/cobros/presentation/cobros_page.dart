@@ -186,7 +186,7 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar cuentas por cobrar: $error',
+              message: loadErrorMessage('No se pudieron cargar cuentas por cobrar', error),
               onRetry: _refreshCobrosData,
             ),
           ),
@@ -241,7 +241,7 @@ class _CobrosPageState extends ConsumerState<CobrosPage> {
             },
             loading: () => const SizedBox.shrink(),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar pagos: $error',
+              message: loadErrorMessage('No se pudieron cargar pagos', error),
               onRetry: _refreshCobrosData,
             ),
           ),

@@ -134,7 +134,7 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar sucursales: $error',
+              message: loadErrorMessage('No se pudieron cargar sucursales', error),
               onRetry: _refreshAll,
             ),
           ),

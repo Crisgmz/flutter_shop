@@ -82,7 +82,7 @@ class _HeroKpiGrid extends ConsumerWidget {
     return heroAsync.when(
       loading: () => const _KpiSkeletonGrid(),
       error: (error, _) => ErrorCard(
-        message: 'No se pudieron cargar los KPIs: $error',
+        message: loadErrorMessage('No se pudieron cargar los KPIs', error),
         onRetry: () => ref.invalidate(dashboardHeroKpisProvider),
       ),
       data: (kpis) {

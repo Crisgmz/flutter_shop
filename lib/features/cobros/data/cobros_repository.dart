@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/select_in.dart';
 import '../../../shared/io/storage_image_loader.dart';
 import '../../printing/data/account_statement.dart';
 import '../../printing/data/printing.dart';
@@ -171,8 +172,6 @@ class CobrosRepository {
     final branchId = await _currentBranchId();
     if (branchId == null) return const [];
 
-    final clientsById = await _loadClientsById(branchId);
-
     final rows = await _client
         .from('sales')
         .select(
@@ -184,22 +183,23 @@ class CobrosRepository {
         .order('due_date', ascending: true, nullsFirst: false)
         .order('sale_date', ascending: false);
 
-    return rows
-        .map(
-          (item) => ReceivableSale.fromMap(
-            Map<String, dynamic>.from(item as Map),
-            clientsById,
-          ),
-        )
+    final sales = rows
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList(growable: false);
+    // Solo los clientes que deben: antes se bajaban todos los de la
+    // sucursal en cada carga.
+    final clientsById = await _clientNames(
+      sales.map((row) => row['client_id']?.toString() ?? ''),
+    );
+
+    return sales
+        .map((item) => ReceivableSale.fromMap(item, clientsById))
         .toList(growable: false);
   }
 
   Future<List<ReceivedPayment>> fetchReceivedPayments() async {
     final branchId = await _currentBranchId();
     if (branchId == null) return const [];
-
-    final clientsById = await _loadClientsById(branchId);
-    final salesById = await _loadSalesById(branchId);
 
     final rows = await _client
         .from('payments')
@@ -210,14 +210,19 @@ class CobrosRepository {
         .order('paid_at', ascending: false)
         .limit(30);
 
-    return rows
-        .map(
-          (item) => ReceivedPayment.fromMap(
-            Map<String, dynamic>.from(item as Map),
-            clientsById,
-            salesById,
-          ),
-        )
+    final payments = rows
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList(growable: false);
+    // Las ventas y los clientes de estos 30 pagos, por id. Antes se bajaban
+    // todos los clientes y las últimas 200 ventas, y un abono a una factura
+    // más vieja salía sin número.
+    final names = await Future.wait([
+      _clientNames(payments.map((row) => row['client_id']?.toString() ?? '')),
+      _saleNumbers(payments.map((row) => row['sale_id']?.toString() ?? '')),
+    ]);
+
+    return payments
+        .map((item) => ReceivedPayment.fromMap(item, names[0], names[1]))
         .toList(growable: false);
   }
 
@@ -831,27 +836,28 @@ class CobrosRepository {
     return rows.length;
   }
 
-  Future<Map<String, String>> _loadClientsById(String branchId) async {
-    final rows = await _client
-        .from('clients')
-        .select('id, full_name')
-        .eq('branch_id', branchId)
-        .order('full_name');
-
+  Future<Map<String, String>> _clientNames(Iterable<String> ids) async {
+    final rows = await selectIn(
+      _client,
+      table: 'clients',
+      columns: 'id, full_name',
+      column: 'id',
+      values: ids,
+    );
     return {
       for (final row in rows)
         (row['id'] ?? '').toString(): (row['full_name'] ?? '').toString(),
     };
   }
 
-  Future<Map<String, String>> _loadSalesById(String branchId) async {
-    final rows = await _client
-        .from('sales')
-        .select('id, sale_number')
-        .eq('branch_id', branchId)
-        .order('sale_date', ascending: false)
-        .limit(200);
-
+  Future<Map<String, String>> _saleNumbers(Iterable<String> ids) async {
+    final rows = await selectIn(
+      _client,
+      table: 'sales',
+      columns: 'id, sale_number',
+      column: 'id',
+      values: ids,
+    );
     return {
       for (final row in rows)
         (row['id'] ?? '').toString(): (row['sale_number'] ?? '-').toString(),

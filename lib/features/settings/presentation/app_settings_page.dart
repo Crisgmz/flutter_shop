@@ -143,7 +143,7 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
       child: settingsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorCard(
-          message: 'No se pudo cargar la configuración: $error',
+          message: loadErrorMessage('No se pudo cargar la configuración', error),
           onRetry: () => ref.read(appSettingsProvider.notifier).refresh(),
         ),
         data: (settings) => _Body(

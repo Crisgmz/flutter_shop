@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter_app/features/sales/presentation/sales_history_providers.dart';
+import 'package:flutter_app/core/supabase/transient_retry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 

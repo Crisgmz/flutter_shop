@@ -169,7 +169,7 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar cuentas por pagar: $error',
+              message: loadErrorMessage('No se pudieron cargar cuentas por pagar', error),
               onRetry: _refreshData,
             ),
           ),
@@ -215,7 +215,7 @@ class _PayablesPageState extends ConsumerState<PayablesPage> {
             },
             loading: () => const SizedBox.shrink(),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar pagos: $error',
+              message: loadErrorMessage('No se pudieron cargar pagos', error),
               onRetry: _refreshData,
             ),
           ),

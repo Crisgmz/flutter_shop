@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/incremental_rows.dart';
 import '../../../shared/tax/itbis_mode.dart';
 import 'inventory_import_matcher.dart';
 
@@ -392,6 +393,10 @@ class InventoryRepository {
 
   final SupabaseClient _client;
 
+  /// Inventario en memoria: tras la primera carga solo baja lo que cambió
+  /// (ver [IncrementalRows]).
+  final IncrementalRows _catalog = IncrementalRows('products');
+
   static const _imageBucket = 'product_images';
 
   /// Sube una imagen al bucket `product_images` y devuelve el URL público.
@@ -533,43 +538,43 @@ class InventoryRepository {
       for (final category in categories) category.id: category.name,
     };
 
-    // Paginado: Supabase corta cada consulta en su tope (por defecto 1000
-    // filas). Con catálogos grandes (miles de productos) traer "todo" en una
-    // sola consulta dejaría fuera el resto. Pedimos en lotes avanzando por la
-    // cantidad realmente devuelta hasta que una página venga vacía.
-    const pageSize = 1000;
-    final rows = <Map<String, dynamic>>[];
-    var from = 0;
-    while (true) {
-      final page = await _client
-          .from('products')
-          .select(
-            'id, name, sku, barcode, category_id, unit, sale_unit, cost, price, '
-            'tax_rate, stock, min_stock, is_active, '
-            'internal_code, brand, model, image_url, notes, '
-            'is_service, is_tax_exempt, price_includes_tax, itbis_mode, '
-            'track_inventory, size_label, variant_name, purchase_unit, '
-            'reorder_level, max_stock, allow_negative_stock, '
-            'price_tier_1, price_tier_2, price_tier_3, price_tier_4, '
-            'price_tier_5, price_tier_6, price_tier_7, price_tier_8, '
-            'price_tier_9, price_tier_10, imeis, imei_on_purchase',
-          )
-          .eq('branch_id', branchId)
-          // Los archivados ("eliminados" con historial) no se listan.
-          .isFilter('archived_at', null)
-          .order('name')
-          .range(from, from + pageSize - 1);
-      if (page.isEmpty) break;
-      rows.addAll(page.map((e) => Map<String, dynamic>.from(e as Map)));
-      from += page.length;
-      if (page.length < pageSize) break;
-    }
+    const columns =
+        'id, name, sku, barcode, category_id, unit, sale_unit, cost, price, '
+        'tax_rate, stock, min_stock, is_active, '
+        'internal_code, brand, model, image_url, notes, '
+        'is_service, is_tax_exempt, price_includes_tax, itbis_mode, '
+        'track_inventory, size_label, variant_name, purchase_unit, '
+        'reorder_level, max_stock, allow_negative_stock, '
+        'price_tier_1, price_tier_2, price_tier_3, price_tier_4, '
+        'price_tier_5, price_tier_6, price_tier_7, price_tier_8, '
+        'price_tier_9, price_tier_10, imeis, imei_on_purchase, '
+        'archived_at, updated_at';
+    final rows = await _catalog.load(
+      scope: branchId,
+      fetchAll: () => fetchAllById(
+        () => _client
+            .from('products')
+            .select(columns)
+            .eq('branch_id', branchId)
+            // Los archivados ("eliminados" con historial) no se listan.
+            .isFilter('archived_at', null),
+      ),
+      // Con los archivados: tienen que llegar para sacarlos de la lista.
+      fetchChanged: (since) => fetchAllById(
+        () => _client
+            .from('products')
+            .select(columns)
+            .eq('branch_id', branchId)
+            .gte('updated_at', since.toUtc().toIso8601String()),
+      ),
+      keep: (row) => row['archived_at'] == null,
+    );
 
-    return rows
-        .map(
-          (item) => InventoryProduct.fromMap(item, categoryNames),
-        )
+    final products = rows
+        .map((item) => InventoryProduct.fromMap(item, categoryNames))
         .toList(growable: false);
+    products.sort((a, b) => compareNamesLikeCatalog(a.name, b.name));
+    return products;
   }
 
   Stream<List<InventoryProduct>> productsStream(Map<String, String> categoryNames) async* {
@@ -976,6 +981,9 @@ class InventoryRepository {
           .delete()
           .eq('id', productId)
           .eq('branch_id', branchId);
+      // Un borrado no deja `updated_at` que pedir: el próximo catálogo (POS
+      // e inventario) baja completo.
+      IncrementalRows.markStale('products');
       return ProductRemoval.deleted;
     } on PostgrestException catch (e) {
       if (e.code != '23503') rethrow;

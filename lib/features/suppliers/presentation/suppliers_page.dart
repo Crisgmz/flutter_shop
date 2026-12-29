@@ -155,7 +155,7 @@ class _SuppliersPageState extends ConsumerState<SuppliersPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar proveedores: $error',
+              message: loadErrorMessage('No se pudieron cargar proveedores', error),
               onRetry: () => ref.invalidate(suppliersListProvider),
             ),
           ),

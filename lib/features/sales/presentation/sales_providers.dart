@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/supabase/transient_retry.dart';
 import '../../../core/web/kv_store.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../data/sales_repository.dart';
@@ -233,7 +234,7 @@ final salesCategoriesProvider = FutureProvider<List<SalesCategory>>((
 
 final salesProductsProvider = FutureProvider<List<SalesProduct>>((ref) async {
   final repository = ref.watch(salesRepositoryProvider);
-  return repository.fetchProducts();
+  return loadWithRetry(ref, repository.fetchProducts);
 });
 
 final salesClientsProvider = FutureProvider<List<SalesClient>>((ref) async {

@@ -266,7 +266,7 @@ class _CashRegisterPageState extends ConsumerState<CashRegisterPage> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorCard(
-          message: 'No se pudo cargar caja: $error',
+          message: loadErrorMessage('No se pudo cargar caja', error),
           onRetry: () => ref.invalidate(cashRegisterDataProvider),
         ),
       ),

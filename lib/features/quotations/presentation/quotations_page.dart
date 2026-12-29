@@ -72,7 +72,7 @@ class _QuotationsPageState extends ConsumerState<QuotationsPage> {
       error: (error, _) => ModulePage(
         title: 'Cotizaciones',
         child: ErrorCard(
-          message: 'No se pudo cargar la base de cotizaciones: $error',
+          message: loadErrorMessage('No se pudo cargar la base de cotizaciones', error),
           onRetry: () => ref.invalidate(quotationsFoundationProvider),
         ),
       ),

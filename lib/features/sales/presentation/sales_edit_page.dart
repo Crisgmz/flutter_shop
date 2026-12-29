@@ -649,7 +649,7 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
               child: CircularProgressIndicator(),
             )),
         error: (e, _) => ErrorCard(
-          message: 'No se pudo cargar la venta: $e',
+          message: loadErrorMessage('No se pudo cargar la venta', e),
           onRetry: () => ref.invalidate(salesHistoryDetailProvider(_detailKey)),
         ),
         data: (detail) {
@@ -664,7 +664,7 @@ class _SalesEditPageState extends ConsumerState<SalesEditPage> {
               ),
             ),
             error: (e, _) => ErrorCard(
-              message: 'No se pudieron cargar productos: $e',
+              message: loadErrorMessage('No se pudieron cargar productos', e),
               onRetry: () => ref.invalidate(salesProductsProvider),
             ),
             data: (products) {

@@ -102,10 +102,7 @@ class _SalesHistoryPageState extends ConsumerState<SalesHistoryPage> {
             error: (e, _) {
               debugPrint('Historial de ventas: $e');
               return ErrorCard(
-                message: isTransientLoadError(e)
-                    ? 'El historial está tardando más de lo normal y no '
-                        'terminó de cargar. Toca "Reintentar" en un momento.'
-                    : 'No se pudo cargar el historial. Toca "Reintentar".',
+                message: loadErrorMessage('No se pudo cargar el historial', e),
                 onRetry: () => ref.invalidate(salesHistoryPageProvider),
               );
             },

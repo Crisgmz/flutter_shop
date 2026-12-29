@@ -336,7 +336,7 @@ class _ClientsPageState extends ConsumerState<ClientsPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar clientes: $error',
+              message: loadErrorMessage('No se pudieron cargar clientes', error),
               onRetry: () => ref.invalidate(clientsListProvider),
             ),
           ),

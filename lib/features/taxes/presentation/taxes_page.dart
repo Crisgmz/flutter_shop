@@ -221,7 +221,7 @@ class TaxesPage extends ConsumerWidget {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar impuestos: $error',
+              message: loadErrorMessage('No se pudieron cargar impuestos', error),
               onRetry: () => ref.invalidate(taxesDataProvider),
             ),
           ),

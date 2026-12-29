@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/supabase/transient_retry.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../data/inventory_repository.dart';
 
@@ -32,7 +33,7 @@ final inventoryCategoriesProvider = FutureProvider<List<InventoryCategory>>((
 final inventoryProductsProvider =
     FutureProvider<List<InventoryProduct>>((ref) async {
   final repository = ref.watch(inventoryRepositoryProvider);
-  return repository.fetchProducts();
+  return loadWithRetry(ref, repository.fetchProducts);
 });
 
 /// Productos filtrados por búsqueda + categoría + low-stock. Memoizado

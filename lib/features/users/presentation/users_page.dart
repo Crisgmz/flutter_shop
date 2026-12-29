@@ -163,7 +163,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar usuarios: $error',
+              message: loadErrorMessage('No se pudieron cargar usuarios', error),
               onRetry: _refresh,
             ),
           ),

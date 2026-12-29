@@ -3,6 +3,7 @@ import 'dart:io' show HttpClient;
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/supabase/incremental_rows.dart';
 import '../../../shared/services/staff_names.dart';
 import '../../../shared/tax/itbis_mode.dart';
 import '../../fiscal_documents/data/fiscal_documents_repository.dart';
@@ -513,6 +514,10 @@ class SalesRepository {
   SalesRepository(this._client);
 
   final SupabaseClient _client;
+
+  /// Catálogo del POS en memoria: tras la primera carga solo baja lo que
+  /// cambió (ver [IncrementalRows]).
+  final IncrementalRows _catalog = IncrementalRows('products');
   static const SalePrintJobPreparationService _salePrintPreparationService =
       SalePrintJobPreparationService();
   static const SaleCheckoutService _saleCheckoutService = SaleCheckoutService();
@@ -545,39 +550,40 @@ class SalesRepository {
       for (final category in categories) category.id: category.name,
     };
 
-    // Paginado: Supabase corta cada consulta en su tope (por defecto 1000
-    // filas). Con catálogos grandes (miles de productos) una sola consulta
-    // dejaría fuera el resto y no aparecerían en el POS. Pedimos en lotes
-    // avanzando por la cantidad devuelta hasta que una página venga vacía.
-    const pageSize = 1000;
-    final rows = <Map<String, dynamic>>[];
-    var from = 0;
-    while (true) {
-      final page = await _client
-          .from('products')
-          .select(
-            'id, name, sku, barcode, category_id, price, cost, tax_rate, stock, '
-            'is_active, price_includes_tax, is_tax_exempt, is_service, '
-            'track_inventory, itbis_mode, sale_unit, '
-            'price_tier_1, price_tier_2, price_tier_3, '
-            'price_tier_4, price_tier_5, price_tier_6, price_tier_7, '
-            'price_tier_8, price_tier_9, price_tier_10, image_url, imeis',
-          )
-          .eq('branch_id', branchId)
-          .eq('is_active', true)
-          .order('name')
-          .range(from, from + pageSize - 1);
-      if (page.isEmpty) break;
-      rows.addAll(page.map((e) => Map<String, dynamic>.from(e as Map)));
-      from += page.length;
-      if (page.length < pageSize) break;
-    }
+    const columns =
+        'id, name, sku, barcode, category_id, price, cost, tax_rate, stock, '
+        'is_active, price_includes_tax, is_tax_exempt, is_service, '
+        'track_inventory, itbis_mode, sale_unit, '
+        'price_tier_1, price_tier_2, price_tier_3, '
+        'price_tier_4, price_tier_5, price_tier_6, price_tier_7, '
+        'price_tier_8, price_tier_9, price_tier_10, image_url, imeis, '
+        'updated_at';
+    final rows = await _catalog.load(
+      scope: branchId,
+      fetchAll: () => fetchAllById(
+        () => _client
+            .from('products')
+            .select(columns)
+            .eq('branch_id', branchId)
+            .eq('is_active', true),
+      ),
+      // Sin filtrar por activo: los desactivados tienen que llegar para
+      // sacarlos del POS.
+      fetchChanged: (since) => fetchAllById(
+        () => _client
+            .from('products')
+            .select(columns)
+            .eq('branch_id', branchId)
+            .gte('updated_at', since.toUtc().toIso8601String()),
+      ),
+      keep: (row) => row['is_active'] == true,
+    );
 
-    return rows
-        .map(
-          (item) => SalesProduct.fromMap(item, categoryNames),
-        )
+    final products = rows
+        .map((item) => SalesProduct.fromMap(item, categoryNames))
         .toList(growable: false);
+    products.sort((a, b) => compareNamesLikeCatalog(a.name, b.name));
+    return products;
   }
 
   /// Línea "Recargo por uso de tarjeta (5%)" por [amount]. Su producto

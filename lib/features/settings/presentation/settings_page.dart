@@ -122,7 +122,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorCard(
-          message: 'No se pudo cargar configuración: $error',
+          message: loadErrorMessage('No se pudo cargar configuración', error),
           onRetry: _refresh,
         ),
       ),

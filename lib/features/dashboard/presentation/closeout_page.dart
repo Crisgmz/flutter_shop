@@ -77,7 +77,7 @@ class CloseoutPage extends ConsumerWidget {
                   child: Center(child: CircularProgressIndicator()),
                 ),
                 error: (error, _) => ErrorCard(
-                  message: 'No se pudo cargar el cierre: $error',
+                  message: loadErrorMessage('No se pudo cargar el cierre', error),
                   onRetry: () =>
                       ref.invalidate(dashboardCloseoutProvider),
                 ),

@@ -33,6 +33,7 @@ import '../../features/dashboard/presentation/dashboard_providers.dart';
 import '../../features/inventory/presentation/inventory_providers.dart';
 import '../../features/sales/presentation/sales_history_providers.dart';
 import '../../features/sales/presentation/sales_providers.dart';
+import '../supabase/incremental_rows.dart';
 
 /// Lista de providers que se invalidan ante un evento de cada tabla.
 ///
@@ -107,7 +108,14 @@ class RealtimeInvalidator {
               column: 'branch_id',
               value: branchId,
             ),
-            callback: (_) => _schedule(providers, table),
+            callback: (payload) {
+              // El catálogo en memoria baja solo lo cambiado; un borrado no
+              // deja fila que pedir, así que esa vez se baja completo.
+              if (payload.eventType == PostgresChangeEvent.delete) {
+                IncrementalRows.markStale(table);
+              }
+              _schedule(providers, table);
+            },
           )
           .subscribe();
       _channels[table] = channel;

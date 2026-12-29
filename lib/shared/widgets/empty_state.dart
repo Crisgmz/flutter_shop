@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../core/supabase/transient_retry.dart';
 import '../../core/theme/tokens.dart';
+import 'app_snackbar.dart' show friendlyErrorMessage;
 
 /// A polished empty state card with icon, message, and optional action.
 class EmptyStateCard extends StatelessWidget {
@@ -115,4 +118,19 @@ class ErrorCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Texto de [ErrorCard] para una carga que falló: [title] ("No se pudieron
+/// cargar cuentas por cobrar") y el motivo en palabras. Nunca el error
+/// técnico del corte por tiempo (57014): en horas pico la base corta
+/// consultas y el cajero veía "PostgrestException(… statement timeout …)".
+String loadErrorMessage(String title, Object error) {
+  if (isTransientLoadError(error)) {
+    return '$title: el servidor está tardando más de lo normal. '
+        'Toca "Reintentar" en un momento.';
+  }
+  if (error is PostgrestException && error.code == '42501') {
+    return '$title: tu usuario no tiene permiso.';
+  }
+  return '$title: ${friendlyErrorMessage(error)}';
 }

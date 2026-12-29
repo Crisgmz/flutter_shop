@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/supabase/transient_retry.dart';
 import '../../../shared/widgets/date_range_filter_button.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../settings/presentation/app_settings_providers.dart';
@@ -29,7 +30,7 @@ final cobrosReceivablesProvider = FutureProvider<List<ReceivableSale>>((
   ref,
 ) async {
   final repository = ref.watch(cobrosRepositoryProvider);
-  return repository.fetchReceivables();
+  return loadWithRetry(ref, repository.fetchReceivables);
 });
 
 /// Resumen de cuentas por cobrar: lista entera + conteos por categoría
@@ -112,5 +113,5 @@ final cobrosPaymentsProvider = FutureProvider<List<ReceivedPayment>>((
   ref,
 ) async {
   final repository = ref.watch(cobrosRepositoryProvider);
-  return repository.fetchReceivedPayments();
+  return loadWithRetry(ref, repository.fetchReceivedPayments);
 });

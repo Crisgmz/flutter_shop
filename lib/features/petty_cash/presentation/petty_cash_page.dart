@@ -41,7 +41,7 @@ class PettyCashPage extends ConsumerWidget {
       child: dataAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorCard(
-          message: 'No se pudo cargar caja chica: $error',
+          message: loadErrorMessage('No se pudo cargar caja chica', error),
           onRetry: () => ref.invalidate(pettyCashDataProvider),
         ),
         data: (data) => _Body(data: data),

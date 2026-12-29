@@ -314,7 +314,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'Error al cargar inventario: $error',
+              message: loadErrorMessage('Error al cargar inventario', error),
               onRetry: _refreshInventoryData,
             ),
           ),

@@ -148,7 +148,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (error, _) => ErrorCard(
-              message: 'No se pudieron cargar compras: $error',
+              message: loadErrorMessage('No se pudieron cargar compras', error),
               onRetry: () => ref.invalidate(purchasesListProvider),
             ),
           ),
@@ -1151,7 +1151,7 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
                               decoration: const InputDecoration(
                                 labelText: 'Costo unitario',
                               ),
-                              onChanged: (_) => _syncPriceFromMargin(),
+                              onChanged: (_) => _onCostChanged(),
                             ),
                           ),
                         ],
@@ -1239,7 +1239,7 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
                           decoration: const InputDecoration(
                             labelText: 'Costo unitario',
                           ),
-                          onChanged: (_) => _syncPriceFromMargin(),
+                          onChanged: (_) => _onCostChanged(),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1386,7 +1386,20 @@ class _NewPurchaseDialogState extends State<_NewPurchaseDialog> {
     setState(() => _dueDate = picked);
   }
 
-  /// Costo o margen cambiaron → se reescribe el precio de venta
+  /// Cambió el costo: el precio de venta se queda fijo (es el que ya tiene
+  /// el producto) y el margen se ajusta a él. Pedido de los clientes (28 dic
+  /// 2026): antes se reescribía el precio. Solo si todavía no hay precio,
+  /// sale del margen.
+  void _onCostChanged() {
+    final price = double.tryParse(_priceController.text.trim()) ?? 0;
+    if (price > 0) {
+      _syncMarginFromPrice();
+    } else {
+      _syncPriceFromMargin();
+    }
+  }
+
+  /// Se escribió el margen → se reescribe el precio de venta
   /// (costo + costo × %). Con el margen vacío, el precio se respeta tal cual.
   void _syncPriceFromMargin() {
     final marginText = _marginController.text.trim();
