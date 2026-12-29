@@ -28,6 +28,7 @@ import '../../settings/presentation/app_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart'
     show companyEcfSettingsProvider;
 import '../data/sales_repository.dart';
+import '../domain/payment_rules.dart';
 import '../domain/sale_checkout_service.dart'
     show
         CardSurcharge,
@@ -2941,9 +2942,21 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   }
 
   double get _sum => _lines.fold<double>(0, (s, l) => s + l.value);
-  // Válido cuando los pagos cubren el total (pueden pagar de más → cambio).
+
+  /// Monto que no se puede cobrar: tarjeta por encima del total, o una
+  /// devuelta absurda (ver [paymentLinesProblem]).
+  String? get _problem => _coveredByCredit || _anyCredit
+      ? null
+      : paymentLinesProblem(
+          due: _due,
+          lines: [for (final l in _lines) (method: l.method, amount: l.value)],
+        );
+
+  // Válido cuando los pagos cubren el total. Solo el efectivo puede pagar de
+  // más (→ cambio).
   bool get _valid =>
-      _coveredByCredit || (_due > 0 && _sum + 0.01 >= _due);
+      _coveredByCredit ||
+      (_due > 0 && _sum + 0.01 >= _due && _problem == null);
   bool get _anyCredit => _lines.any((l) => l.method == 'credit' && l.value > 0);
 
   /// Los métodos primero (el primero es el representativo de la venta) y el
@@ -3296,6 +3309,15 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                 'Esta venta irá a crédito (requiere cliente).',
                 style: TextStyle(
                   color: Color(0xFF2563EB),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (_problem != null)
+              Text(
+                _problem!,
+                style: const TextStyle(
+                  color: AppTokens.error,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
